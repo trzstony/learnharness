@@ -32,6 +32,9 @@ export const PATHS = {
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
+	/** Rendered manim animations: animations/<chatId>/<jobId>.mp4 (the
+	 *  animate job's deliveries; removed with their session). */
+	animations: path.join(/* turbopackIgnore: true */ DATA_ROOT, "animations"),
 } as const;
 
 // ─── Models ────────────────────────────────────────────────────────────────
@@ -53,6 +56,7 @@ export type ModelRole =
 	| "researcher"
 	| "demoBuilder"
 	| "visualMaker"
+	| "animator"
 	| "pdfReader"
 	| "extractor"
 	| "auditor"

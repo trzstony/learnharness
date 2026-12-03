@@ -110,6 +110,7 @@ function settlementErrorText(error: unknown): string {
 const jobRunner = createJobRunner({
 	chatStore: stores.chatStore,
 	jobStore: stores.jobStore,
+	animations: stores.animationStore,
 	deliver: deliverJobResult,
 	// BYOK (owner, 2026-09-22): job engines resolve the chain — role
 	// override → slot → NOTHING — read FRESH per job (a settings PUT

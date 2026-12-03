@@ -183,6 +183,7 @@ describe("the source-derived segment list", () => {
 				"shared/15-accuracy.md",
 				"shared/16-mental-model.md",
 				"shared/20-question-tools.md",
+				"shared/22-visual-questions.md",
 				"shared/25-confidence.md",
 				"shared/30-learner-files.md",
 				"shared/35-side-conversations.md",

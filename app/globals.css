@@ -106,6 +106,75 @@
 	color-scheme: light;
 }
 
+/* The teaching stage (components/teach-stage.tsx): once teaching begins
+   the session surface covers the window on pure black, whatever the
+   active theme. Declared on the stage element itself, so these beat the
+   theme's inline variables on <html> for everything inside it; portaled
+   dialogs keep the theme. */
+[data-teach-stage] {
+	color-scheme: dark;
+	--background: #000000;
+	--foreground: #f2f2f2;
+	--card: #0b0b0b;
+	--card-foreground: #f2f2f2;
+	--popover: #0b0b0b;
+	--popover-foreground: #f2f2f2;
+	--primary: #f2f2f2;
+	--primary-foreground: #000000;
+	--secondary: #0b0b0b;
+	--secondary-foreground: #f2f2f2;
+	--muted: #0b0b0b;
+	--muted-foreground: #8a8a8a;
+	--accent: #1a1a1a;
+	--accent-foreground: #f2f2f2;
+	--border: #2a2a2a;
+	--input: #2a2a2a;
+	--lh-line-strong: #f2f2f2;
+	--lh-ink-strong: #f2f2f2;
+	--lh-ink-italic: #f2f2f2;
+	--lh-ink-code: #f2f2f2;
+	background: #000000;
+	color: var(--foreground);
+}
+
+/* While the teaching stage covers the window, the sidebar (⌘B) opens as
+   an overlay above it instead of beside it: the stage keeps the full
+   screen and the sidebar covers its left edge. */
+body:has([data-teach-stage]) [data-app-sidebar] {
+	position: fixed;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	z-index: 40;
+	box-shadow: 0 0 32px rgb(0 0 0 / 0.6);
+}
+
+/* Animations on the stage fill the screen: the clip breaks out of the
+   reading column to the full stage width and the scroller's height (the
+   stage bar is 3rem), letterboxed on black, and is the scroller's snap
+   point (the proximity snap is switched on in chat.tsx). */
+[data-teach-stage] [data-animation-figure] {
+	position: relative;
+	left: 50%;
+	width: 100vw;
+	margin: 0 0 0 -50vw;
+	height: calc(100dvh - 3rem);
+	border-radius: 0;
+	scroll-snap-align: center;
+	scroll-snap-stop: normal;
+}
+/* The clip's ancestors (message content clips its overflow) must let the
+   full-width breakout show; the scroller itself hides horizontal overflow. */
+[data-teach-stage] [data-session-find-root] *:has([data-animation-figure]) {
+	overflow: visible;
+}
+[data-teach-stage] [data-animation-figure] video {
+	width: 100%;
+	height: 100%;
+	aspect-ratio: auto;
+	object-fit: contain;
+}
+
 /* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
 @font-face {
 	font-family: "lh-cmu";

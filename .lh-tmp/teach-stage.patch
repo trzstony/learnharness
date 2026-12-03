@@ -1,0 +1,2136 @@
+diff --git a/app/api/chats/[id]/animations/[file]/route.ts b/app/api/chats/[id]/animations/[file]/route.ts
+new file mode 100644
+index 0000000..0217b89
+--- /dev/null
++++ b/app/api/chats/[id]/animations/[file]/route.ts
+@@ -0,0 +1,55 @@
++import * as fs from "node:fs";
++import { Readable } from "node:stream";
++import { getChat, stores } from "@/src/server";
++
++/**
++ * A delivered animation video (the animate job): session-owned files only,
++ * resolved by the AnimationStore inside the session's folder. Supports
++ * single byte ranges — the video element seeks with them.
++ */
++export async function GET(req: Request, { params }: { params: Promise<{ id: string; file: string }> }) {
++	const { id, file } = await params;
++	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
++	const full = stores.animationStore.resolve(id, file);
++	if (!full) return Response.json({ error: "Not found" }, { status: 404 });
++	const size = fs.statSync(full).size;
++	const headers: Record<string, string> = {
++		"Content-Type": "video/mp4",
++		"Accept-Ranges": "bytes",
++		"Cache-Control": "private, no-store",
++	};
++	const range = parseRange(req.headers.get("range"), size);
++	if (range === "unsatisfiable") {
++		return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
++	}
++	if (range) {
++		const { start, end } = range;
++		const body = Readable.toWeb(fs.createReadStream(full, { start, end })) as ReadableStream<Uint8Array>;
++		return new Response(body, {
++			status: 206,
++			headers: { ...headers, "Content-Length": String(end - start + 1), "Content-Range": `bytes ${start}-${end}/${size}` },
++		});
++	}
++	const body = Readable.toWeb(fs.createReadStream(full)) as ReadableStream<Uint8Array>;
++	return new Response(body, { status: 200, headers: { ...headers, "Content-Length": String(size) } });
++}
++
++/** One `bytes=a-b` range (suffix and open-ended forms included); null = whole file. */
++function parseRange(header: string | null, size: number): { start: number; end: number } | "unsatisfiable" | null {
++	if (!header) return null;
++	const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
++	if (!match || (match[1] === "" && match[2] === "")) return null;
++	let start: number;
++	let end: number;
++	if (match[1] === "") {
++		const suffix = Number(match[2]);
++		if (suffix === 0) return "unsatisfiable";
++		start = Math.max(0, size - suffix);
++		end = size - 1;
++	} else {
++		start = Number(match[1]);
++		end = match[2] === "" ? size - 1 : Math.min(Number(match[2]), size - 1);
++	}
++	if (start >= size || start > end) return "unsatisfiable";
++	return { start, end };
++}
+diff --git a/app/globals.css b/app/globals.css
+index 422a4eb..db09c21 100644
+--- a/app/globals.css
++++ b/app/globals.css
+@@ -106,6 +106,37 @@
+ 	color-scheme: light;
+ }
+ 
++/* The teaching stage (components/teach-stage.tsx): once teaching begins
++   the session surface covers the window on pure black, whatever the
++   active theme. Declared on the stage element itself, so these beat the
++   theme's inline variables on <html> for everything inside it; portaled
++   dialogs keep the theme. */
++[data-teach-stage] {
++	color-scheme: dark;
++	--background: #000000;
++	--foreground: #f2f2f2;
++	--card: #0b0b0b;
++	--card-foreground: #f2f2f2;
++	--popover: #0b0b0b;
++	--popover-foreground: #f2f2f2;
++	--primary: #f2f2f2;
++	--primary-foreground: #000000;
++	--secondary: #0b0b0b;
++	--secondary-foreground: #f2f2f2;
++	--muted: #0b0b0b;
++	--muted-foreground: #8a8a8a;
++	--accent: #1a1a1a;
++	--accent-foreground: #f2f2f2;
++	--border: #2a2a2a;
++	--input: #2a2a2a;
++	--lh-line-strong: #f2f2f2;
++	--lh-ink-strong: #f2f2f2;
++	--lh-ink-italic: #f2f2f2;
++	--lh-ink-code: #f2f2f2;
++	background: #000000;
++	color: var(--foreground);
++}
++
+ /* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
+ @font-face {
+ 	font-family: "lh-cmu";
+diff --git a/components/activity-dock.tsx b/components/activity-dock.tsx
+index a6cd324..47fff36 100644
+--- a/components/activity-dock.tsx
++++ b/components/activity-dock.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+-import { ActivityIcon, BotIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
++import { ActivityIcon, BotIcon, ClapperboardIcon, FileTextIcon, PenToolIcon, PlayIcon, SearchIcon, SquareIcon, WaypointsIcon } from "lucide-react";
+ import { cn } from "@/lib/utils";
+ import type { CallUsage, JobKind, JobRecord } from "@/src/core";
+ import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
+@@ -315,6 +315,7 @@ const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
+ 	demo: PlayIcon,
+ 	visual: PenToolIcon,
+ 	pdf: FileTextIcon, // sources v0 — type-forced entry (JobKind grew "pdf")
++	animate: ClapperboardIcon,
+ 	plugin: BotIcon,
+ };
+ 
+@@ -434,6 +435,8 @@ function ActivityBlobRow({
+ 						? "Figure maker"
+ 						: blob.jobKind === "pdf"
+ 							? "PDF reader"
++							: blob.jobKind === "animate"
++							? "Animator"
+ 							: blob.jobKind === "plugin"
+ 								? "Plugin worker"
+ 								: "Sub-agent";
+diff --git a/components/artifacts/animation-card.tsx b/components/artifacts/animation-card.tsx
+new file mode 100644
+index 0000000..e68b740
+--- /dev/null
++++ b/components/artifacts/animation-card.tsx
+@@ -0,0 +1,85 @@
++"use client";
++
++import { useContext, useRef, useState } from "react";
++import { RotateCcwIcon } from "lucide-react";
++import { ChatActionsContext } from "@/components/chat";
++import { DispatchCard } from "@/components/artifacts/dispatch-card";
++import { isAnimationFileName, type AnimateResult, type ArtifactPartProps } from "@/src/core";
++
++/**
++ * Animation artifact (the animate job, teaching stage 2026-11-30): the tool
++ * part is the dispatch ack (DispatchCard, live status); the video itself
++ * arrives with the steer message and renders through AnimationOutputCard —
++ * full column width on black, the way the stage presents a step.
++ */
++export function AnimateCard({ part }: ArtifactPartProps) {
++	if (part.state !== "output-available") return null;
++	return <DispatchCard toolCallId={part.toolCallId} kind="animate" />;
++}
++
++/** The session-scoped URL of a delivered video. */
++export function animationUrl(chatId: string, file: string): string {
++	return `/api/chats/${encodeURIComponent(chatId)}/animations/${encodeURIComponent(file)}`;
++}
++
++export function AnimationOutputCard({ output }: { output: unknown }) {
++	const actions = useContext(ChatActionsContext);
++	const videoRef = useRef<HTMLVideoElement | null>(null);
++	const [ended, setEnded] = useState(false);
++	const result = output as AnimateResult | undefined;
++	if (!result || typeof result.video !== "string" || typeof result.title !== "string") {
++		return (
++			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
++				Animation completed, but the result could not be displayed.
++			</div>
++		);
++	}
++	if (result.video.length === 0 || !isAnimationFileName(result.video)) {
++		return (
++			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="animation-card-failed">
++				<div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
++					Animation
++					<span className="rounded bg-error/15 px-1.5 py-0.5 text-error">failed</span>
++				</div>
++				<p className="mt-2 text-sm text-muted-foreground">{result.notes ?? "The animation could not be made."}</p>
++			</div>
++		);
++	}
++	if (!actions) return null;
++	const replay = () => {
++		const video = videoRef.current;
++		if (!video) return;
++		video.currentTime = 0;
++		setEnded(false);
++		void video.play().catch(() => undefined);
++	};
++	return (
++		<figure data-testid="animation-card" className="relative my-2 w-full overflow-hidden rounded-lg bg-black">
++			<video
++				ref={videoRef}
++				src={animationUrl(actions.chatId, result.video)}
++				aria-label={result.title}
++				className="block aspect-video w-full bg-black"
++				autoPlay
++				muted
++				playsInline
++				preload="auto"
++				controls
++				onPlay={() => setEnded(false)}
++				onEnded={() => setEnded(true)}
++			/>
++			{ended && (
++				<button
++					type="button"
++					data-testid="animation-replay"
++					onClick={replay}
++					className="absolute right-3 top-3 flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-black/70 px-2.5 py-1 font-ui text-xs font-medium uppercase tracking-wide text-white/80 transition-colors hover:border-white/60 hover:text-white"
++				>
++					<RotateCcwIcon className="size-3.5" aria-hidden />
++					Replay
++				</button>
++			)}
++			<figcaption className="sr-only">{result.title}</figcaption>
++		</figure>
++	);
++}
+diff --git a/components/artifacts/dispatch-card.tsx b/components/artifacts/dispatch-card.tsx
+index 7e991b5..30f5765 100644
+--- a/components/artifacts/dispatch-card.tsx
++++ b/components/artifacts/dispatch-card.tsx
+@@ -24,6 +24,7 @@ const KIND_LABEL: Record<JobKind, string> = {
+ 	demo: "Demo agent",
+ 	visual: "Figure agent",
+ 	pdf: "PDF reader",
++	animate: "Animation agent",
+ 	plugin: "Plugin worker",
+ };
+ 
+diff --git a/components/artifacts/index.ts b/components/artifacts/index.ts
+index fd06007..3292ea8 100644
+--- a/components/artifacts/index.ts
++++ b/components/artifacts/index.ts
+@@ -3,6 +3,7 @@ import type { ArtifactPartProps } from "@/src/core";
+ import { DemoCard } from "@/components/artifacts/demo-card";
+ import { JobCard, PdfJobCard } from "@/components/artifacts/job-card";
+ import { VisualCard } from "@/components/artifacts/visual-card";
++import { AnimateCard } from "@/components/artifacts/animation-card";
+ import { ImageCard } from "@/components/artifacts/image-card";
+ import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
+ import { ToolCallCard } from "@/components/artifacts/tool-call-card";
+@@ -29,6 +30,9 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
+ 	// Artifacts (W6 fills in the components):
+ 	demo: DemoCard,
+ 	visual: VisualCard,
++	// Manim animations (teaching stage, 2026-11-30): dispatch status here;
++	// the video renders from the steer.
++	animate: AnimateCard,
+ 	// A learner image shown as-is (issue #363): the picture itself, inline.
+ 	show_image: ImageCard,
+ 	// The probe conclusion: the assessment belongs to the learner as much as
+diff --git a/components/artifacts/steer-card.tsx b/components/artifacts/steer-card.tsx
+index dff9243..45cfa34 100644
+--- a/components/artifacts/steer-card.tsx
++++ b/components/artifacts/steer-card.tsx
+@@ -7,6 +7,7 @@ import { isSubagentFailure } from "@/src/core";
+ import { DemoOutputCard } from "@/components/artifacts/demo-card";
+ import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
+ import { VisualOutputCard } from "@/components/artifacts/visual-card";
++import { AnimationOutputCard } from "@/components/artifacts/animation-card";
+ import { PluginWorkerCard } from "@/components/artifacts/plugin-worker-card";
+ import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
+ 
+@@ -75,6 +76,8 @@ export function SubagentSteerCard({ message }: { message: LhViewMessage }) {
+ 			return <DemoOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
+ 		case "visual":
+ 			return <VisualOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
++		case "animate":
++			return <AnimationOutputCard output={data.result} />;
+ 	}
+ }
+ 
+diff --git a/components/chat.tsx b/components/chat.tsx
+index 9ee88a1..1b4c631 100644
+--- a/components/chat.tsx
++++ b/components/chat.tsx
+@@ -106,6 +106,7 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
+ import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
+ import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
+ import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
++import { TeachStageBar, useTeachStage } from "@/components/teach-stage";
+ import {
+ 	CompactionCutDivider,
+ 	CompactionMomentDivider,
+@@ -1248,6 +1249,17 @@ export function Chat({
+ 	// The live plan popup (wave 4): opened by any transcript plan block, the
+ 	// top-bar plan chip, and the dock band's marginalia.
+ 	const [planOpen, setPlanOpen] = useState(false);
++	// The black teaching stage (owner, 2026-11-30): teaching sessions past the
++	// teach seam show one step per slide on pure black. View-only.
++	const stage = useTeachStage(messages, {
++		enabled: kind !== "practice",
++		chatId,
++		keysEnabled: !pending && !pendingPlugin,
++		scroller: transcriptElement,
++	});
++	// On stage the composer only appears when the lesson would otherwise
++	// dead-end: the teacher is idle and nothing waits to be answered.
++	const stageComposer = !stage.active || (!busy && !pending && !pendingPlugin && !unreadablePlugin);
+ 	// Real plan presence — gates the marginalia's clickable flank. A JSX
+ 	// element is always truthy; gating on the node alone mounted a phantom
+ 	// (invisible, clickable) button in the bottom-right whenever a question
+@@ -1640,7 +1652,7 @@ export function Chat({
+ 		    dock overlays the column bottom (outside the scroller); a spacer in
+ 		    the transcript reserves its height. data-session-surface scopes the
+ 		    session's reading rules (no-wrap inline code/math, globals.css). */}
+-		<div data-session-surface="" className="flex h-dvh">
++		<div data-session-surface="" data-teach-stage={stage.active ? "" : undefined} className={stage.active ? "fixed inset-0 z-30 flex h-dvh" : "flex h-dvh"}>
+ 			<div className="flex min-w-0 flex-1 flex-col">
+ 				{/* The top bar is its own block (owner, top-fade round 4): in flow
+ 				    above the scroller on the plain page background — no gradient. Its
+@@ -1652,6 +1664,9 @@ export function Chat({
+ 				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
+ 				    LH wordmark band, so the header's border-b continues that
+ 				    band's bottom edge as one line across the app (owner, round 6). */}
++				{stage.active ? (
++					<TeachStageBar stage={stage} onOpenPlan={planTree ? () => setPlanOpen(true) : undefined} />
++				) : (
+ 				<TopBar
+ 					// While renaming the bar is NOT a drag surface: app-region:drag
+ 					// would eat the mousedown, so click-to-escape (below) could
+@@ -1764,6 +1779,7 @@ export function Chat({
+ 					)}
+ 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
+ 				</TopBar>
++				)}
+ 
+ 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
+ 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
+@@ -1780,7 +1796,7 @@ export function Chat({
+ 							)}
+ 
+ 							{messages.map((m, mi) =>
+-								m.role === "user" && isSubagentSteer(m) ? (
++								!stage.rowVisible(mi, m.role) ? null : m.role === "user" && isSubagentSteer(m) ? (
+ 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
+ 									// artifact card sits in the transcript column directly, full width
+ 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
+@@ -1858,7 +1874,8 @@ export function Chat({
+ 									PREPENDED, never a replacement branch: the teach group is a real
+ 									message with content — a replacement ternary swallowed the entire
+ 									first lesson block (the Lacan session, 2026-09-27). */}
+-									{m.role === "assistant" &&
++									{!stage.active &&
++									m.role === "assistant" &&
+ 									mi > 0 &&
+ 									phases[mi] === "teach" &&
+ 									phases[mi - 1] !== "teach" &&
+@@ -1900,6 +1917,7 @@ export function Chat({
+ 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
+ 									<MessageContent className="w-full">
+ 											{m.parts.map((part, pi) => {
++												if (!stage.partVisible(mi, pi)) return null;
+ 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
+ 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
+ 												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
+@@ -1950,7 +1968,7 @@ export function Chat({
+ 													case "step-start":
+ 														return <Fragment key={`step-${pi}`}>
+ 															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
+-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
++															{stage.active ? null : teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+ 														</Fragment>;
+ 													case "data-plan-block":
+ 														// The plan in the chat (wave 4): a frozen snapshot
+@@ -2027,7 +2045,7 @@ export function Chat({
+ 									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
+ 								</span>
+ 							)}
+-							{(status === "submitted" || turnInFlight) && (
++							{(status === "submitted" || turnInFlight) && stage.following && (
+ 								<PendingTurnIndicator evaluating={evaluating} />
+ 							)}
+ 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+@@ -2106,6 +2124,7 @@ export function Chat({
+ 					cliContextWindow={cliContextWindowOf(nativeMessages)}
+ 					pricing={pricing}
+ 					onReserve={setDockReserve}
++					stage={stage.active}
+ 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
+ 					dictationCancel={dictation.cancel}
+ 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
+@@ -2127,7 +2146,7 @@ export function Chat({
+ 							)
+ 						)
+ 					}
+-					composer={
++					composer={!stageComposer ? null : (
+ 						<ChatSessionComposer
+ 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
+ 							// square renders while a reattached/wake turn runs too — the
+@@ -2151,7 +2170,7 @@ export function Chat({
+ 							onNext={sendNext}
+ 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+ 						/>
+-					}
++					)}
+ 					onSubmitAnswer={(output) => {
+ 						if (!pending) return;
+ 						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
+@@ -2419,6 +2438,7 @@ export function DockOverlay({
+ 	cliContextWindow,
+ 	pricing,
+ 	composer,
++	stage = false,
+ 	onSubmitAnswer,
+ 	chatId,
+ 	onModelChange,
+@@ -2480,6 +2500,9 @@ export function DockOverlay({
+ 	cliContextWindow: ReturnType<typeof cliContextWindowOf>;
+ 	pricing?: SessionPricing;
+ 	composer: React.ReactNode;
++	/** On the black teaching stage: no stats row, and the band disappears
++	 *  entirely when it would only hold an absent composer. */
++	stage?: boolean;
+ 	onSubmitAnswer: (output: QuestionAnswerData) => void;
+ 	/** The model control's pass-through (the stats bar hosts it). */
+ 	chatId: string;
+@@ -2914,8 +2937,10 @@ export function DockOverlay({
+ 		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
+ 	});
+ 
++	// On stage with nothing to answer and no composer: the band is gone.
++	const stageEmpty = stage && !pending && !pluginQuestion && !unreadablePlugin && !practice && !pluginPractice && composer == null;
+ 	return (
+-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
++		<div className={stageEmpty ? "hidden" : "pointer-events-none absolute inset-x-0 bottom-0"} style={{ right: sbInset }}>
+ 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
+ 			<div ref={blockRef} className="relative bg-background pb-5">
+ 				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+@@ -3019,7 +3044,7 @@ export function DockOverlay({
+ 					{/* The stats row: beneath the composer/question shell, not
+ 					    flush to the screen bottom — static height, outside the
+ 					    morphing shell so it never joins a height animation. */}
+-					<StatsBar
++					{!stage && <StatsBar
+ 						turns={turns}
+ 						contextTokens={contextTokens}
+ 						cliContextWindow={cliContextWindow}
+@@ -3027,7 +3052,7 @@ export function DockOverlay({
+ 						dictationSlot={dictationSlot}
+ 						chatId={chatId}
+ 						onModelChange={onModelChange}
+-					/>
++					/>}
+ 					{/* The scroll-down disc (moved here from the Conversation,
+ 					    owner refinement round 2026-09-24): anchored to the BLOCK's
+ 					    top edge — above the composer shell AND the stats row, in
+diff --git a/components/settings/agent-section.tsx b/components/settings/agent-section.tsx
+index 2a1e9ca..f0bf2b6 100644
+--- a/components/settings/agent-section.tsx
++++ b/components/settings/agent-section.tsx
+@@ -93,7 +93,7 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
+ 
+ /** The owner's final toggleable-tool list (confirm with the user before
+  *  changing — the Teacher stream settled this 2026-09-19). */
+-export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
++export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf", "animate"] as const;
+ 
+ const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
+ 	pending: "Refreshing…",
+diff --git a/components/teach-stage.tsx b/components/teach-stage.tsx
+new file mode 100644
+index 0000000..db290bb
+--- /dev/null
++++ b/components/teach-stage.tsx
+@@ -0,0 +1,130 @@
++"use client";
++
++import { useCallback, useEffect, useMemo, useRef, useState } from "react";
++import { ChevronLeftIcon, ChevronRightIcon, WaypointsIcon } from "lucide-react";
++import { teachSlides, type SlideMessage, type TeachSlides } from "@/src/core";
++
++/**
++ * The teaching stage (owner, 2026-11-30): once a teaching session crosses the
++ * teach seam, the whole window clears to pure black and the lesson is shown
++ * one step at a time — a slide per teaching step, closed by its check. The
++ * record, the agents and the question flow are untouched; the stage is a
++ * view over the same transcript (core/teach-slides.ts does the folding).
++ *
++ * Chrome on the stage is deliberately minimal: a drag strip, the slide
++ * counter with back/next, and the Plan button. The question dock still
++ * arrives exactly as before, at the bottom of the stage.
++ */
++
++export interface TeachStageState {
++	/** True once the session is on stage (teaching kind, teach phase). */
++	active: boolean;
++	slides: TeachSlides;
++	/** The slide on screen. */
++	current: number;
++	/** True while the stage follows the newest slide as the lesson grows. */
++	following: boolean;
++	back: () => void;
++	next: () => void;
++	/** Is a whole transcript row on the current slide? */
++	rowVisible: (messageIndex: number, role: "user" | "assistant") => boolean;
++	/** Is one assistant part on the current slide? */
++	partVisible: (messageIndex: number, partIndex: number) => boolean;
++}
++
++export function useTeachStage(
++	messages: readonly SlideMessage[],
++	opts: { enabled: boolean; chatId: string; keysEnabled: boolean; scroller: HTMLElement | null },
++): TeachStageState {
++	const slides = useMemo(() => teachSlides(messages), [messages]);
++	const active = opts.enabled && slides.count > 0;
++	// null = follow the newest slide; a number = the learner stepped back.
++	const [cursor, setCursor] = useState<number | null>(null);
++	const lastChat = useRef(opts.chatId);
++	if (lastChat.current !== opts.chatId) {
++		lastChat.current = opts.chatId;
++		if (cursor !== null) setCursor(null);
++	}
++	const latest = Math.max(0, slides.count - 1);
++	const current = cursor === null ? latest : Math.min(cursor, latest);
++
++	const back = useCallback(() => {
++		setCursor((c) => Math.max(0, (c ?? latest) - 1));
++	}, [latest]);
++	const next = useCallback(() => {
++		setCursor((c) => {
++			const target = (c ?? latest) + 1;
++			return target >= latest ? null : target;
++		});
++	}, [latest]);
++
++	// A slide change starts at the top of the slide; following the newest
++	// slide keeps the transcript's normal stick-to-bottom behavior.
++	useEffect(() => {
++		if (!active || cursor === null) return;
++		opts.scroller?.scrollTo({ top: 0 });
++	}, [active, cursor, opts.scroller]);
++
++	// ←/→ step through slides. Off while a question is up: the quiz dock owns
++	// the arrows then (confidence cycling), and the buttons still work.
++	useEffect(() => {
++		if (!active || !opts.keysEnabled) return;
++		const onKeyDown = (event: KeyboardEvent) => {
++			if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
++			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
++			const target = event.target instanceof Element ? event.target : null;
++			if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return;
++			event.preventDefault();
++			if (event.key === "ArrowLeft") back();
++			else next();
++		};
++		window.addEventListener("keydown", onKeyDown);
++		return () => window.removeEventListener("keydown", onKeyDown);
++	}, [active, opts.keysEnabled, back, next]);
++
++	const rowVisible = useCallback(
++		(mi: number, role: "user" | "assistant") => {
++			if (!active) return true;
++			if (role === "assistant") return slides.parts[mi]?.includes(current) ?? false;
++			return slides.messages[mi] === current;
++		},
++		[active, slides, current],
++	);
++	const partVisible = useCallback(
++		(mi: number, pi: number) => !active || slides.parts[mi]?.[pi] === current,
++		[active, slides, current],
++	);
++
++	return { active, slides, current, following: cursor === null || current === latest, back, next, rowVisible, partVisible };
++}
++
++/** The stage's only chrome: a drag strip with the counter, back/next and Plan. */
++export function TeachStageBar({ stage, onOpenPlan }: { stage: TeachStageState; onOpenPlan?: () => void }) {
++	const { current, slides } = stage;
++	const button =
++		"lh-no-drag flex size-8 cursor-pointer items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-25";
++	return (
++		<header data-testid="teach-stage-bar" className="lh-drag flex h-12 shrink-0 items-center justify-end gap-1 px-4">
++			<button type="button" aria-label="Previous step" data-testid="teach-stage-back" className={button} disabled={current <= 0} onClick={stage.back}>
++				<ChevronLeftIcon className="size-4" />
++			</button>
++			<span data-testid="teach-stage-counter" className="min-w-14 select-none text-center font-ui text-xs tabular-nums text-white/60">
++				{current + 1} / {slides.count}
++			</span>
++			<button type="button" aria-label="Next step" data-testid="teach-stage-next" className={button} disabled={current >= slides.count - 1} onClick={stage.next}>
++				<ChevronRightIcon className="size-4" />
++			</button>
++			{onOpenPlan && (
++				<button
++					type="button"
++					data-testid="teach-stage-plan"
++					onClick={onOpenPlan}
++					className="lh-no-drag ml-3 flex cursor-pointer items-center gap-1.5 rounded-full border border-white/20 px-2.5 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-white/60 transition-colors hover:border-white/50 hover:text-white"
++				>
++					<WaypointsIcon className="size-3.5" aria-hidden />
++					Plan
++				</button>
++			)}
++		</header>
++	);
++}
+diff --git a/config.ts b/config.ts
+index f63a6ad..75d1e93 100644
+--- a/config.ts
++++ b/config.ts
+@@ -32,6 +32,9 @@ export const PATHS = {
+ 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
+ 	 * raw provider stream recordings (src/agent/provider-events.ts). */
+ 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
++	/** Rendered manim animations: animations/<chatId>/<jobId>.mp4 (the
++	 *  animate job's deliveries; removed with their session). */
++	animations: path.join(/* turbopackIgnore: true */ DATA_ROOT, "animations"),
+ } as const;
+ 
+ // ─── Models ────────────────────────────────────────────────────────────────
+@@ -53,6 +56,7 @@ export type ModelRole =
+ 	| "researcher"
+ 	| "demoBuilder"
+ 	| "visualMaker"
++	| "animator"
+ 	| "pdfReader"
+ 	| "extractor"
+ 	| "auditor"
+diff --git a/src/agent/subagents/animator.ts b/src/agent/subagents/animator.ts
+new file mode 100644
+index 0000000..f2a19e2
+--- /dev/null
++++ b/src/agent/subagents/animator.ts
+@@ -0,0 +1,235 @@
++import * as fs from "node:fs/promises";
++import { Type } from "typebox";
++import type { AgentTool } from "@earendil-works/pi-agent-core";
++import type { Usage } from "@earendil-works/pi-ai";
++import { serverExecute, type ImageFileResult } from "../tool-execute.ts";
++import type { PiEngine } from "../models.ts";
++import { runSubagent } from "./pi-run.ts";
++import type { AnimateResult } from "../../core/contracts.ts";
++import { healToolRecord } from "../tools/heal.ts";
++import { getManimRuntime, SCENE_CLASS, type ManimRuntime, type SampledFrames } from "./manim-runtime.ts";
++
++/**
++ * The animator sub-agent (teaching stage, 2026-11-30): given a brief it
++ * writes ONE manim Community Edition scene, renders a quick preview,
++ * LOOKS at frames sampled across it, and iterates until the animation is
++ * correct and readable — the visual-maker's "verify by looking" doctrine,
++ * carried over to motion. Only then is the delivery video rendered.
++ *
++ * Failure semantics mirror the demo builder: { title, video: "", notes:
++ * "FAILED: …" } — the card shows the note and the teacher falls back.
++ */
++
++export interface AnimatorInput {
++	title: string;
++	brief: string;
++}
++
++export interface AnimatorOptions {
++	/** Test seam: scripted engine; production uses the animator role. */
++	engine?: PiEngine;
++	runtime?: ManimRuntime;
++	/** Scratch directory for renders (created by the caller, removed by it). */
++	workDir: string;
++	/** Where the delivery video is written, and its file name as recorded. */
++	output: { path: string; file: string };
++	maxSteps?: number;
++	onActivity?: (line: string) => void;
++	abortSignal?: AbortSignal;
++	onUsage?: (usage: Usage) => void;
++	chatId?: string;
++}
++
++const PREVIEW_FRAMES = 6;
++
++function instructions(latex: boolean): string {
++	return `You are an animator — a specialist sub-agent inside a learning application. You receive a brief for ONE
++short teaching animation and deliver it as a manim Community Edition scene. You never see the lesson; the
++brief is everything you know. The animation plays full-width on a pure black stage, one teaching step at a
++time, in the style of 3Blue1Brown: clean, sparse, every motion meaningful.
++
++Scene contract:
++- One Python module: \`from manim import *\` plus the standard library (math, numpy is available through manim).
++- Exactly one scene class named ${SCENE_CLASS}, subclassing Scene (or MovingCameraScene / ThreeDScene when the
++  brief truly needs it). Everything happens in its construct().
++- No file reads or writes, no network, no subprocesses, no external assets: draw everything with manim objects.
++- Black background (manim's default). Light strokes and text; at most two accent colors, used for meaning.
++- ${latex ? "LaTeX is installed: MathTex / Tex are available for formulas." : "LaTeX is NOT installed: do not use MathTex, Tex or anything that needs LaTeX (e.g. axis labels via MathTex). Use Text, including unicode math (x², √, π, ∑, →) for formulas."}
++- Short: 5–30 seconds total. Pace it for a learner: let each idea settle (self.wait) before the next.
++- Keep every object inside the frame (x within ±7, y within ±4); nothing overlapping unintentionally.
++
++THE ONE RULE THAT MATTERS MOST: verify by looking. render_scene renders a quick low-resolution preview and
++returns ${PREVIEW_FRAMES} frames sampled evenly across it. Rendering without errors only proves the code ran.
++Look at every frame:
++- Is the mathematics right — every value, label, direction, proportion, sign?
++- Is the text readable, nothing clipped at the frame edge, nothing piled on top of something else?
++- Does the sequence actually show what the brief asks, in the order it asks?
++
++Your tools:
++- write_scene({ code }) — the complete module (overwrites the previous version).
++- edit_scene({ old_text, new_text }) — exact-match replacement in the current module (old_text must occur once).
++- render_scene({}) — render the preview; returns errors, or the duration and the sampled frames.
++
++Workflow: plan the frame layout and the timeline → write_scene → render_scene → LOOK critically → fix and
++re-render until correct. Never finish without having looked at a render of your FINAL code.
++
++Your FINAL message: 1–3 sentences of notes for the teacher (what the animation shows, in what order, how long)
++— NEVER the code. If you genuinely cannot make a correct animation of the brief, say so and why.`;
++}
++
++interface AnimatorState {
++	code: string | null;
++	/** The code of the last successful preview render. */
++	renderedCode: string | null;
++	durationSec: number | null;
++}
++
++const writeSceneInput = Type.Object({
++	code: Type.String({ description: `The complete Python module defining class ${SCENE_CLASS}.` }),
++});
++const editSceneInput = Type.Object({
++	old_text: Type.String({ description: "Exact text in the current module; must occur exactly once." }),
++	new_text: Type.String({ description: "The replacement text." }),
++});
++const renderSceneInput = Type.Object({});
++
++/** A cheap structural check before spending a render. */
++export function sceneProblem(code: string): string | null {
++	if (!code.trim()) return "empty module — write the full scene.";
++	if (!new RegExp(`class\\s+${SCENE_CLASS}\\s*\\(`).test(code)) return `the module must define class ${SCENE_CLASS}(Scene).`;
++	if (!/from\s+manim\s+import|import\s+manim/.test(code)) return "the module must import manim (from manim import *).";
++	return null;
++}
++
++function framesResult(text: string, sampled: SampledFrames): ImageFileResult {
++	const times = sampled.frames.map((f) => `${f.atSec}s`).join(", ");
++	return {
++		text: `${text} Duration ${sampled.durationSec.toFixed(1)}s. Frames follow, sampled at ${times || "(none)"}. LOOK at each one before you decide it is done.`,
++		images: sampled.frames.map((f) => ({ data: f.data, mimeType: f.mimeType })),
++		details: { durationSec: sampled.durationSec, frames: sampled.frames.length },
++	};
++}
++
++export function createAnimatorTools(
++	state: AnimatorState,
++	runtime: ManimRuntime,
++	opts: { workDir: string; signal?: AbortSignal; onActivity?: (line: string) => void },
++): Record<string, AgentTool<any>> {
++	return healToolRecord({
++		write_scene: {
++			name: "write_scene",
++			label: "write_scene",
++			description: `Write the complete manim module (overwrites any previous version). It must define class ${SCENE_CLASS}. Follow with render_scene.`,
++			parameters: writeSceneInput,
++			execute: serverExecute("write_scene", writeSceneInput, ({ code }) => {
++				const problem = sceneProblem(code);
++				if (problem) return `ERROR: ${problem}`;
++				state.code = code;
++				opts.onActivity?.(`write_scene: ${code.split("\n").length} lines`);
++				return "Saved. Now call render_scene and look at the frames — never deliver unseen.";
++			}),
++		},
++		edit_scene: {
++			name: "edit_scene",
++			label: "edit_scene",
++			description: "Replace one exact-match passage in the current module. For larger changes, write_scene the whole module.",
++			parameters: editSceneInput,
++			execute: serverExecute("edit_scene", editSceneInput, ({ old_text, new_text }) => {
++				if (!state.code) return "ERROR: nothing to edit — call write_scene first.";
++				const count = old_text ? state.code.split(old_text).length - 1 : 0;
++				if (count !== 1) return `ERROR: old_text occurs ${count} times; it must occur exactly once.`;
++				const next = state.code.replace(old_text, () => new_text);
++				const problem = sceneProblem(next);
++				if (problem) return `ERROR: the edit would break the module: ${problem}`;
++				state.code = next;
++				opts.onActivity?.("edit_scene");
++				return "Edited. Re-render with render_scene.";
++			}),
++		},
++		render_scene: {
++			name: "render_scene",
++			label: "render_scene",
++			description: `Render a low-resolution preview of the current module and return ${PREVIEW_FRAMES} frames sampled across it (or the error).`,
++			parameters: renderSceneInput,
++			execute: serverExecute("render_scene", renderSceneInput, async () => {
++				if (!state.code) return "ERROR: nothing to render — call write_scene first.";
++				const code = state.code;
++				opts.onActivity?.("rendering preview");
++				const outcome = await runtime.render(code, { workDir: opts.workDir, quality: "preview", signal: opts.signal });
++				if (!outcome.ok) {
++					opts.onActivity?.("render failed");
++					return `RENDER FAILED:\n${outcome.error}\n\nFix the module and re-render.`;
++				}
++				opts.onActivity?.("looking at frames");
++				const sampled = await runtime.sampleFrames(outcome.videoPath, { workDir: opts.workDir, count: PREVIEW_FRAMES, signal: opts.signal });
++				state.renderedCode = code;
++				state.durationSec = sampled.durationSec;
++				return framesResult("RENDERED.", sampled);
++			}),
++		},
++	});
++}
++
++export async function runAnimator(input: AnimatorInput, opts: AnimatorOptions): Promise<AnimateResult> {
++	const runtime = opts.runtime ?? getManimRuntime();
++	const title = input.title.trim() || "Animation";
++	const brief = input.brief.trim() || "(no brief)";
++	const failed = (reason: string, code?: string | null): AnimateResult => ({ title, video: "", notes: `FAILED: ${reason}`, ...(code ? { code } : {}) });
++
++	const available = await runtime.availability();
++	if (!available.ok) return failed(available.reason ?? "manim is unavailable");
++
++	const state: AnimatorState = { code: null, renderedCode: null, durationSec: null };
++	const prompt = [
++		`Animation title: ${title}`,
++		"Brief (all you know about the lesson — this comes from the teacher, verbatim):",
++		brief,
++		"",
++		"Write the scene, render it, look at the frames, iterate until correct, then finish with your notes.",
++	].join("\n");
++
++	let finalText = "";
++	try {
++		const result = await runSubagent(
++			Object.values(createAnimatorTools(state, runtime, { workDir: opts.workDir, signal: opts.abortSignal, onActivity: opts.onActivity })),
++			{
++				role: "animator",
++				engine: opts.engine,
++				systemPrompt: instructions(available.latex === true),
++				prompt,
++				maxTurns: opts.maxSteps,
++				abortSignal: opts.abortSignal,
++				onUsage: (usage) => opts.onUsage?.(usage),
++				onToolStart: (toolName) => opts.onActivity?.(toolName),
++				chatId: opts.chatId,
++			},
++		);
++		finalText = result.text;
++	} catch (err) {
++		if (opts.abortSignal?.aborted) throw err;
++		return failed(`the animator crashed — ${err instanceof Error ? err.message : String(err)}`, state.code);
++	}
++
++	if (!state.code) return failed(`the animator never wrote a scene.${finalText ? ` (${finalText.slice(0, 300)})` : ""}`);
++
++	// The verify gate: the delivered code must have rendered cleanly — even
++	// when the model forgets the final render_scene.
++	if (state.renderedCode !== state.code) {
++		opts.onActivity?.("final verification");
++		const check = await runtime.render(state.code, { workDir: opts.workDir, quality: "preview", signal: opts.abortSignal });
++		if (!check.ok) return failed(`the final scene does not render: ${check.error.split("\n").slice(-3).join(" ")}`, state.code);
++	}
++
++	opts.onActivity?.("rendering final video");
++	const final = await runtime.render(state.code, { workDir: opts.workDir, quality: "final", signal: opts.abortSignal });
++	if (!final.ok) return failed(`the delivery render failed: ${final.error.split("\n").slice(-3).join(" ")}`, state.code);
++	await fs.copyFile(final.videoPath, opts.output.path);
++
++	return {
++		title,
++		video: opts.output.file,
++		...(state.durationSec !== null ? { durationSec: state.durationSec } : {}),
++		code: state.code,
++		...(finalText.trim() ? { notes: finalText.trim() } : {}),
++	};
++}
+diff --git a/src/agent/subagents/manim-runtime.ts b/src/agent/subagents/manim-runtime.ts
+new file mode 100644
+index 0000000..88476cc
+--- /dev/null
++++ b/src/agent/subagents/manim-runtime.ts
+@@ -0,0 +1,278 @@
++import { spawn } from "node:child_process";
++import * as fs from "node:fs/promises";
++import * as path from "node:path";
++
++/**
++ * The local manim runtime for the animator sub-agent: renders a scene file
++ * with manim Community Edition in a Python interpreter on this machine and
++ * samples frames from the result for the agent to look at.
++ *
++ * Interpreter: LH_MANIM_PYTHON (a venv's python, typically), else python3
++ * (python on Windows). The interpreter must import manim; frames are read
++ * with PyAV and Pillow, which manim already depends on.
++ *
++ * TRUST: the scene source is model-written Python and runs unsandboxed
++ * with the server user's permissions — the same trust as any other local
++ * program the app starts. Each run gets a fresh temp working directory, a
++ * minimal environment (no API keys or other app secrets are inherited), and
++ * a wall-clock limit; an abort kills the process.
++ */
++
++export interface ManimAvailability {
++	ok: boolean;
++	/** Why the runtime cannot be used (ok false). */
++	reason?: string;
++	version?: string;
++	/** Whether a LaTeX install is on PATH (Tex/MathTex need it). */
++	latex?: boolean;
++}
++
++export type RenderQuality = "preview" | "final";
++
++export type RenderOutcome =
++	| { ok: true; videoPath: string }
++	| { ok: false; error: string };
++
++export interface SampledFrames {
++	durationSec: number;
++	frames: { atSec: number; data: string; mimeType: "image/png" }[];
++}
++
++export interface ManimRuntime {
++	availability(): Promise<ManimAvailability>;
++	/** The last known availability without waiting (null before the first
++	 *  probe finishes); starts a fresh probe in the background when stale. */
++	knownAvailability(): ManimAvailability | null;
++	render(source: string, opts: { workDir: string; quality: RenderQuality; signal?: AbortSignal }): Promise<RenderOutcome>;
++	sampleFrames(videoPath: string, opts: { workDir: string; count: number; signal?: AbortSignal }): Promise<SampledFrames>;
++}
++
++/** The scene class every animation must define. */
++export const SCENE_CLASS = "LessonScene";
++
++const QUALITY_FLAG: Record<RenderQuality, string> = { preview: "l", final: "m" };
++const RENDER_TIMEOUT_MS: Record<RenderQuality, number> = { preview: 180_000, final: 420_000 };
++const PROBE_TIMEOUT_MS = 30_000;
++const FRAMES_TIMEOUT_MS = 60_000;
++const AVAILABILITY_TTL_MS = 60_000;
++
++function pythonExecutable(): string {
++	const configured = process.env.LH_MANIM_PYTHON?.trim();
++	if (configured) return configured;
++	return process.platform === "win32" ? "python" : "python3";
++}
++
++/** Common install locations a GUI-launched app's PATH often lacks (Homebrew,
++ *  MacTeX, TeX Live). Appended, never prepended. */
++const EXTRA_PATH_DIRS =
++	process.platform === "win32" ? [] : ["/opt/homebrew/bin", "/usr/local/bin", "/Library/TeX/texbin", "/usr/texbin"];
++
++/** The child's environment: enough to find Python, LaTeX and fonts; nothing else. */
++export function manimEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
++	const keep = ["HOME", "USER", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SystemRoot", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "VIRTUAL_ENV", "CONDA_PREFIX", "FONTCONFIG_PATH"];
++	const env: Record<string, string | undefined> = {};
++	for (const key of keep) if (base[key] !== undefined) env[key] = base[key];
++	const sep = process.platform === "win32" ? ";" : ":";
++	const parts = (base.PATH ?? base.Path ?? "").split(sep).filter(Boolean);
++	for (const dir of EXTRA_PATH_DIRS) if (!parts.includes(dir)) parts.push(dir);
++	env.PATH = parts.join(sep);
++	env.PYTHONUNBUFFERED = "1";
++	env.PYTHONDONTWRITEBYTECODE = "1";
++	return env as NodeJS.ProcessEnv;
++}
++
++interface RunResult {
++	code: number | null;
++	stdout: string;
++	stderr: string;
++	timedOut: boolean;
++}
++
++/** Spawn and collect, with a timeout and abort; output is capped. */
++function run(args: string[], opts: { cwd?: string; timeoutMs: number; signal?: AbortSignal }): Promise<RunResult> {
++	return new Promise((resolve, reject) => {
++		if (opts.signal?.aborted) {
++			reject(opts.signal.reason ?? new Error("aborted"));
++			return;
++		}
++		const child = spawn(pythonExecutable(), args, { cwd: opts.cwd, env: manimEnv(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
++		const cap = 200_000;
++		let stdout = "";
++		let stderr = "";
++		let timedOut = false;
++		child.stdout.on("data", (chunk: Buffer) => {
++			if (stdout.length < cap) stdout += chunk.toString("utf8");
++		});
++		child.stderr.on("data", (chunk: Buffer) => {
++			stderr += chunk.toString("utf8");
++			if (stderr.length > cap) stderr = stderr.slice(-cap);
++		});
++		const timer = setTimeout(() => {
++			timedOut = true;
++			child.kill("SIGKILL");
++		}, opts.timeoutMs);
++		const onAbort = () => child.kill("SIGKILL");
++		opts.signal?.addEventListener("abort", onAbort, { once: true });
++		child.on("error", (err) => {
++			clearTimeout(timer);
++			opts.signal?.removeEventListener("abort", onAbort);
++			reject(err);
++		});
++		child.on("close", (code) => {
++			clearTimeout(timer);
++			opts.signal?.removeEventListener("abort", onAbort);
++			if (opts.signal?.aborted) {
++				reject(opts.signal.reason ?? new Error("aborted"));
++				return;
++			}
++			resolve({ code, stdout, stderr, timedOut });
++		});
++	});
++}
++
++/** The useful tail of a failed render: the traceback when there is one. */
++export function renderErrorTail(stderr: string, stdout = ""): string {
++	const text = `${stdout}\n${stderr}`.replace(/\x1b\[[0-9;]*m/g, "");
++	const traceback = text.lastIndexOf("Traceback (most recent call last)");
++	const tail = traceback >= 0 ? text.slice(traceback) : text;
++	const lines = tail.trim().split("\n");
++	return lines.slice(-60).join("\n").slice(-6000) || "(no output)";
++}
++
++const PROBE_SCRIPT = `
++import json, shutil
++import manim, av, PIL
++print(json.dumps({"version": manim.__version__, "latex": shutil.which("latex") is not None}))
++`;
++
++const FRAMES_SCRIPT = `
++import sys, json, av
++path, count, out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
++container = av.open(path)
++stream = container.streams.video[0]
++duration = 0.0
++if stream.duration is not None and stream.time_base is not None:
++    duration = float(stream.duration * stream.time_base)
++elif container.duration is not None:
++    duration = container.duration / 1_000_000
++targets = [duration * (i + 0.5) / count for i in range(count)] if duration > 0 else [0.0]
++saved = []
++last = None
++index = 0
++for frame in container.decode(stream):
++    last = frame
++    t = float(frame.time or 0.0)
++    while index < len(targets) and t >= targets[index]:
++        name = f"{out}/frame_{index:02d}.png"
++        frame.to_image().save(name)
++        saved.append({"atSec": round(t, 2), "file": name})
++        index += 1
++    if index >= len(targets):
++        break
++if last is not None and index < len(targets):
++    name = f"{out}/frame_{index:02d}.png"
++    last.to_image().save(name)
++    saved.append({"atSec": round(float(last.time or 0.0), 2), "file": name})
++print(json.dumps({"duration": duration, "frames": saved}))
++`;
++
++async function findVideo(dir: string, name: string): Promise<string | null> {
++	let entries: import("node:fs").Dirent[];
++	try {
++		entries = await fs.readdir(dir, { withFileTypes: true });
++	} catch {
++		return null;
++	}
++	for (const entry of entries) {
++		const full = path.join(dir, entry.name);
++		if (entry.isFile() && entry.name === name) return full;
++		if (entry.isDirectory() && entry.name !== "partial_movie_files") {
++			const found = await findVideo(full, name);
++			if (found) return found;
++		}
++	}
++	return null;
++}
++
++export function createManimRuntime(): ManimRuntime {
++	let cached: { at: number; value: ManimAvailability } | null = null;
++
++	let probing: Promise<ManimAvailability> | null = null;
++	function availability(): Promise<ManimAvailability> {
++		if (cached && Date.now() - cached.at < AVAILABILITY_TTL_MS) return Promise.resolve(cached.value);
++		probing ??= probe().finally(() => {
++			probing = null;
++		});
++		return probing;
++	}
++
++	async function probe(): Promise<ManimAvailability> {
++		let value: ManimAvailability;
++		try {
++			const result = await run(["-c", PROBE_SCRIPT], { timeoutMs: PROBE_TIMEOUT_MS });
++			if (result.code === 0) {
++				const parsed = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}") as { version?: string; latex?: boolean };
++				value = { ok: true, version: parsed.version, latex: parsed.latex === true };
++			} else {
++				value = {
++					ok: false,
++					reason: `manim is not importable by ${pythonExecutable()} (install manim Community Edition, or point LH_MANIM_PYTHON at a Python that has it): ${renderErrorTail(result.stderr).split("\n").at(-1)}`,
++				};
++			}
++		} catch (err) {
++			value = { ok: false, reason: `could not start ${pythonExecutable()}: ${err instanceof Error ? err.message : String(err)}` };
++		}
++		cached = { at: Date.now(), value };
++		return value;
++	}
++
++	function knownAvailability(): ManimAvailability | null {
++		if (!cached || Date.now() - cached.at >= AVAILABILITY_TTL_MS) void availability().catch(() => undefined);
++		return cached?.value ?? null;
++	}
++
++	async function render(source: string, opts: { workDir: string; quality: RenderQuality; signal?: AbortSignal }): Promise<RenderOutcome> {
++		const runDir = path.join(opts.workDir, `${opts.quality}-${Date.now()}`);
++		await fs.mkdir(runDir, { recursive: true });
++		await fs.writeFile(path.join(runDir, "scene.py"), source, "utf8");
++		const result = await run(
++			[
++				"-m", "manim", "render",
++				"-q", QUALITY_FLAG[opts.quality],
++				"--disable_caching",
++				"--progress_bar", "none",
++				"--media_dir", "media",
++				"-o", "lesson",
++				"scene.py", SCENE_CLASS,
++			],
++			{ cwd: runDir, timeoutMs: RENDER_TIMEOUT_MS[opts.quality], signal: opts.signal },
++		);
++		if (result.timedOut) return { ok: false, error: `Render timed out after ${RENDER_TIMEOUT_MS[opts.quality] / 1000}s — shorten the animation or simplify it.` };
++		if (result.code !== 0) return { ok: false, error: renderErrorTail(result.stderr, result.stdout) };
++		const videoPath = await findVideo(path.join(runDir, "media"), "lesson.mp4");
++		if (!videoPath) return { ok: false, error: `manim exited cleanly but produced no lesson.mp4. Output:\n${renderErrorTail(result.stderr, result.stdout)}` };
++		return { ok: true, videoPath };
++	}
++
++	async function sampleFrames(videoPath: string, opts: { workDir: string; count: number; signal?: AbortSignal }): Promise<SampledFrames> {
++		const outDir = await fs.mkdtemp(path.join(opts.workDir, "frames-"));
++		const result = await run(["-c", FRAMES_SCRIPT, videoPath, String(opts.count), outDir], { timeoutMs: FRAMES_TIMEOUT_MS, signal: opts.signal });
++		if (result.code !== 0) throw new Error(`frame sampling failed: ${renderErrorTail(result.stderr)}`);
++		const parsed = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}") as { duration?: number; frames?: { atSec: number; file: string }[] };
++		const frames: SampledFrames["frames"] = [];
++		for (const frame of parsed.frames ?? []) {
++			const bytes = await fs.readFile(frame.file);
++			frames.push({ atSec: frame.atSec, data: bytes.toString("base64"), mimeType: "image/png" });
++		}
++		return { durationSec: typeof parsed.duration === "number" ? parsed.duration : 0, frames };
++	}
++
++	return { availability, knownAvailability, render, sampleFrames };
++}
++
++let shared: ManimRuntime | null = null;
++/** The process-wide runtime (availability is cached across jobs). */
++export function getManimRuntime(): ManimRuntime {
++	shared ??= createManimRuntime();
++	return shared;
++}
+diff --git a/src/agent/subagents/runner.ts b/src/agent/subagents/runner.ts
+index 00cb959..86e2f8e 100644
+--- a/src/agent/subagents/runner.ts
++++ b/src/agent/subagents/runner.ts
+@@ -7,6 +7,8 @@ import {
+ 	isWebSourceUrl,
+ 	piUsageToStep,
+ 	isBuiltinJobKind,
++	type AnimateResult,
++	type AnimateToolInput,
+ 	type DemoResult,
+ 	type DemoToolInput,
+ 	type BuiltinJobKind,
+@@ -27,11 +29,12 @@ import * as os from "node:os";
+ import * as path from "node:path";
+ import type { ModelRole } from "../../../config.ts";
+ import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
+-import type { ChatStore, JobStore } from "../../core/ports.ts";
++import type { AnimationStore, ChatStore, JobStore } from "../../core/ports.ts";
+ import { runDemoBuilder } from "./demo-builder.ts";
+ import { runPdfReaderAgent } from "./pdf-reader.ts";
+ import { runResearcherAgent } from "./researcher.ts";
+ import { runVisualMaker } from "./visual-maker.ts";
++import { runAnimator } from "./animator.ts";
+ import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
+ import { loadPdfFigureSource, type PdfFigureSource } from "../tools/pdf-figure.ts";
+ 
+@@ -64,13 +67,17 @@ export const researchModelOverride: { current?: PiEngine } = {};
+ export const demoModelOverride: { current?: PiEngine } = {};
+ export const visualModelOverride: { current?: PiEngine } = {};
+ export const pdfModelOverride: { current?: PiEngine } = {};
++export const animateModelOverride: { current?: PiEngine } = {};
+ 
+ /** The dispatch-time tool input (from src/agent/tools/jobs.ts schemas). */
+-type JobToolInput = ResearchToolInput | DemoToolInput | VisualToolInput | PdfToolInput;
++type JobToolInput = ResearchToolInput | DemoToolInput | VisualToolInput | PdfToolInput | AnimateToolInput;
+ 
+ export interface JobRunnerDeps {
+ 	chatStore: ChatStore;
+ 	jobStore: JobStore;
++	/** Where animate jobs write their delivery videos. Absent (tests that
++	 *  never animate): an animate job fails honestly. */
++	animations?: AnimationStore;
+ 	/**
+ 	 * Hand a finished job's steer to the session delivery registry. The
+ 	 * promise tracks durable marker acceptance, but the worker never waits
+@@ -127,6 +134,7 @@ const KIND_ROLE: Record<BuiltinJobKind, ModelRole> = {
+ 	demo: "demoBuilder",
+ 	visual: "visualMaker",
+ 	pdf: "pdfReader",
++	animate: "animator",
+ };
+ 
+ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
+@@ -178,6 +186,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
+ 			demoBuilder: demoModelOverride,
+ 			visualMaker: visualModelOverride,
+ 			pdfReader: pdfModelOverride,
++			animator: animateModelOverride,
+ 		};
+ 		return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]);
+ 	}
+@@ -190,6 +199,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
+ 		demo: (jobId, engine, input, loop) => runDemoJob(jobId, engine, input, loop),
+ 		visual: (jobId, engine, input, loop) => runVisualJob(jobId, engine, input, loop),
+ 		pdf: (jobId, engine, input, loop) => runPdfJob(jobId, engine, input, loop),
++		animate: (jobId, engine, input, loop) => runAnimateJob(jobId, engine, input, loop),
+ 	};
+ 
+ 	async function runJob(jobId: string, input?: JobToolInput): Promise<void> {
+@@ -221,10 +231,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
+ 				| DemoToolInput
+ 				| VisualToolInput
+ 				| PdfToolInput
++				| AnimateToolInput
+ 				| undefined;
+ 			const pdf = resolved as PdfToolInput | undefined;
+-			const failure: ResearchResult | DemoResult | VisualResult | PdfResult =
+-				job.kind === "research"
++			const failure: ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult =
++				job.kind === "animate"
++					? { title: animateTitle(resolved as AnimateToolInput | undefined), video: "", notes: `FAILED: ${reason}` }
++					: job.kind === "research"
+ 					? { brief: `Research failed: ${reason}`, sources: [] }
+ 					: job.kind === "demo"
+ 						? {
+@@ -304,7 +317,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
+ 	 * Save the computation outcome and session delivery obligation together.
+ 	 * Worker liveness ends after cleanup, not after a lesson consumes the result.
+ 	 */
+-	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult): Promise<void> {
++	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult): Promise<void> {
+ 		const job = jobStore.getJob(jobId);
+ 		if (!job) return;
+ 		// Aborted mid-run (abortJob flips the record before
+@@ -508,6 +521,50 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
+ 		}
+ 	}
+ 
++	// ─── animate (teaching stage, 2026-11-30) ─────────────────────────────────
++
++	async function runAnimateJob(
++		jobId: string,
++		model: PiEngine | undefined,
++		passedInput: JobToolInput | undefined,
++		loop: LoopContext,
++	): Promise<void> {
++		const ctx = jobContext(jobId);
++		if (!ctx) return;
++		const { job } = ctx;
++
++		const input = (passedInput ?? resolveInput(job, passedInput)) as AnimateToolInput | undefined;
++		const title = animateTitle(input);
++		const brief = typeof input?.brief === "string" ? input.brief : "";
++		const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-animate-"));
++		try {
++			if (!deps.animations) throw new Error("animation storage is not configured");
++			const output = deps.animations.reserve(job.chatId, job.id);
++			jobStore.updateJob(jobId, { activity: "writing scene" });
++			const result = await runAnimator(
++				{ title, brief },
++				{
++					engine: model,
++					workDir,
++					output,
++					abortSignal: loop.abortSignal,
++					chatId: loop.chatId,
++					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
++					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
++				},
++			);
++			if (!result.video && stillRunning(jobId)) jobStore.updateJob(jobId, { error: result.notes ?? "animation failed" });
++			await finishJob(jobId, result);
++		} catch (err) {
++			if (loop.abortSignal.aborted) return;
++			const reason = err instanceof Error ? err.message : String(err);
++			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
++			await finishJob(jobId, { title, video: "", notes: `FAILED: ${reason}` });
++		} finally {
++			await fs.rm(workDir, { recursive: true, force: true });
++		}
++	}
++
+ 	// ─── pdf reading (sources v0) ────────────────────────────────────────────
+ 
+ 	async function runPdfJob(
+@@ -552,6 +609,10 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
+ 
+ // ─── module-level pure helpers ──────────────────────────────────────────────
+ 
++function animateTitle(input: AnimateToolInput | undefined): string {
++	return typeof input?.title === "string" && input.title.trim() ? input.title : "Animation";
++}
++
+ /** Failure shape (W6 brief): html === "" with "FAILED: …" notes. */
+ function isDemoFailure(result: DemoResult): boolean {
+ 	return typeof result.html !== "string" || result.html.length === 0;
+diff --git a/src/agent/tools/jobs.ts b/src/agent/tools/jobs.ts
+index fe7f5c4..a31433a 100644
+--- a/src/agent/tools/jobs.ts
++++ b/src/agent/tools/jobs.ts
+@@ -6,6 +6,7 @@ import type { JobStore } from "../../core/ports.ts";
+ import { checkLearnerImage } from "./learner-image.ts";
+ import { checkPdfPage } from "./pdf-figure.ts";
+ import { resolveSourcePath } from "./fs-shared.ts";
++import { getManimRuntime } from "../subagents/manim-runtime.ts";
+ 
+ /**
+  * Async sub-agent job tools (vision §2.5; W2/W6 kinds + the pi-model
+@@ -25,7 +26,10 @@ export interface JobToolContext {
+ 	/** Fire the background runner for a fresh job — fire-and-forget. The
+ 	 *  input rides along because the spawn happens MID-STREAM, before
+ 	 *  onFinish persists the tool part — a transcript scan would race it. */
+-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
++	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | AnimateInput) => void;
++	/** Whether a local manim runtime is usable (the animate tool is offered
++	 *  only then). Default: the shared runtime's last known probe. */
++	animateAvailable?: () => boolean;
+ 	/** Search-provider availability, retained for existing composition seams.
+ 	 *  Research dispatch does not depend on it: web_fetch is keyless and
+ 	 *  web_search reports a missing provider as a recoverable tool result. */
+@@ -81,6 +85,16 @@ export const visualInputSchema = Type.Object({
+ 	),
+ });
+ 
++export const animateInputSchema = Type.Object({
++	title: Type.String({ description: "Short title for the animation card, e.g. 'Riemann sums converging'." }),
++	brief: Type.String({
++		description:
++			"Precise brief for ONE short animation (5–30s): what appears, in what order, what moves and how, exact formulas, " +
++			"values, labels and colors' meanings, and what the learner should see at the end. " +
++			"The animator sees NOTHING else of the lesson — a vague brief produces a wrong animation.",
++	}),
++});
++
+ export const pdfInputSchema = Type.Object({
+ 	path: Type.String({ description: "Path to the learner's PDF (relative or absolute), exactly as they gave it." }),
+ 	question: Type.String({
+@@ -99,7 +113,7 @@ function dispatch(
+ 	kind: JobRecord["kind"],
+ 	toolCallId: string,
+ 	ack: string,
+-	input: ResearchInput | DemoInput | VisualInput | PdfInput,
++	input: ResearchInput | DemoInput | VisualInput | PdfInput | AnimateInput,
+ ): string {
+ 	const existing = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
+ 	const job = existing ?? ctx.jobStore.createJob({ kind, chatId: ctx.chatId, toolCallId, input });
+@@ -116,6 +130,9 @@ const DEMO_ACK =
+ const VISUAL_ACK =
+ 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
+ 	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
++const ANIMATE_ACK =
++	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
++	"The rendered animation arrives as a new message when ready and plays in the lesson; reference it then.";
+ const PDF_ACK =
+ 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
+ 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
+@@ -141,6 +158,13 @@ const VISUAL_DESCRIPTION =
+ 	"Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
+ 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
+ 	"as a new message.";
++const ANIMATE_DESCRIPTION =
++	"Dispatch a background sub-agent that writes a manim (3Blue1Brown-style) scene, renders it locally, LOOKS at sampled frames, " +
++	"iterates until correct, and delivers a short video that plays on the lesson's black stage. Use it when an idea is best " +
++	"understood as motion or transformation over time: a construction built step by step, a limit approached, a function " +
++	"morphing, an algorithm stepping. For a still picture use visual; for something the learner should control use demo. " +
++	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the animation arrives later " +
++	"as a new message.";
+ const PDF_DESCRIPTION =
+ 	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
+ 	"reading for equations and diagrams) and returns a brief with page citations. Use it when the learner gives you a PDF path " +
+@@ -191,6 +215,25 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
+ 				return dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input);
+ 			}),
+ 		},
++		...(available(ctx)
++			? {
++					animate: {
++						name: "animate",
++						label: "animate",
++						description: ANIMATE_DESCRIPTION,
++						parameters: animateInputSchema,
++						// An unusable runtime fails the CALL (no job is created).
++						execute: serverExecute("animate", animateInputSchema, async (input, { toolCallId, signal }) => {
++							if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
++								const runtime = await getManimRuntime().availability();
++								if (!runtime.ok) throw new Error(`animate is unavailable: ${runtime.reason ?? "manim is not installed"}`);
++							}
++							signal?.throwIfAborted();
++							return dispatch(ctx, "animate", toolCallId, ANIMATE_ACK, input);
++						}),
++					} satisfies AgentTool<typeof animateInputSchema>,
++				}
++			: {}),
+ 		pdf: {
+ 			name: "pdf",
+ 			label: "pdf",
+@@ -210,3 +253,11 @@ export type ResearchInput = Static<typeof researchInputSchema>;
+ export type DemoInput = Static<typeof demoInputSchema>;
+ export type VisualInput = Static<typeof visualInputSchema>;
+ export type PdfInput = Static<typeof pdfInputSchema>;
++export type AnimateInput = Static<typeof animateInputSchema>;
++
++function available(ctx: JobToolContext): boolean {
++	if (ctx.animateAvailable) return ctx.animateAvailable();
++	// Tests never probe the machine's Python: the registry stays deterministic.
++	if (process.env.NODE_ENV === "test") return false;
++	return getManimRuntime().knownAvailability()?.ok === true;
++}
+diff --git a/src/core/contracts/jobs.ts b/src/core/contracts/jobs.ts
+index f141310..5feabc4 100644
+--- a/src/core/contracts/jobs.ts
++++ b/src/core/contracts/jobs.ts
+@@ -13,7 +13,7 @@ import { newHandoffMessage } from "../native-messages.ts";
+ 
+ // ─── Async sub-agent jobs (docs/archive/vision.md §2.5; docs/archive/plan.md Wave 0 protocol) ────────────
+ 
+-export type BuiltinJobKind = "research" | "demo" | "visual" | "pdf";
++export type BuiltinJobKind = "research" | "demo" | "visual" | "pdf" | "animate";
+ export type JobKind = BuiltinJobKind | "plugin";
+ export function isBuiltinJobKind(kind: JobKind): kind is BuiltinJobKind {
+ 	return kind !== "plugin";
+@@ -28,7 +28,7 @@ export interface PluginJobMetadata {
+ 	input?: unknown;
+ 	label?: string;
+ }
+-export type JobResult = ResearchResult | DemoResult | VisualResult | PdfResult | PluginBackgroundResult;
++export type JobResult = ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult | PluginBackgroundResult;
+ export type JobStatus = "running" | "done" | "error";
+ 
+ export interface JobRecord {
+@@ -260,6 +260,35 @@ export interface VisualResult {
+ 	image?: { path: string; snapshotId: string; page?: number; crop?: { x: number; y: number; width: number; height: number } };
+ }
+ 
++/** The animator (teaching stage, 2026-11-30): writes a manim (Community
++ *  Edition) scene from the teacher's brief, renders it locally, looks at
++ *  sampled frames, iterates, then renders the delivery video. */
++export interface AnimateToolInput {
++	/** Short title shown on the animation card. */
++	title: string;
++	/** Precise brief: what the animation shows, step by step, with exact
++	 *  math, labels and timing. The animator sees nothing else. */
++	brief: string;
++}
++
++export interface AnimateResult {
++	title: string;
++	/** The delivered video's file name inside the session's animation
++	 *  folder (served by GET /api/chats/:id/animations/:file). Failure
++	 *  shape: "" with "FAILED: …" notes. */
++	video: string;
++	/** Length of the delivered video in seconds, when known. */
++	durationSec?: number;
++	/** The manim scene source that produced the video (kept for revision). */
++	code?: string;
++	notes?: string;
++}
++
++/** True for a well-formed delivered animation file name. */
++export function isAnimationFileName(name: string): boolean {
++	return /^[A-Za-z0-9_-]{1,128}\.mp4$/.test(name);
++}
++
+ /** The pdf-reader (sources v0, 2026-09): reads a learner-provided PDF on
+  *  the teacher's behalf — triage, targeted extraction, look-at-the-page
+  *  renders inside its own loop — and returns a text brief with page
+@@ -369,6 +398,10 @@ export function isSubagentFailure(
+ 		const r = result as PdfResult;
+ 		return /^PDF failed:/i.test(r.brief);
+ 	}
++	if (kind === "animate") {
++		const r = result as AnimateResult;
++		return typeof r.video !== "string" || r.video.length === 0;
++	}
+ 	const r = result as VisualResult;
+ 	return typeof r.svg !== "string" || r.svg.length === 0;
+ }
+@@ -385,12 +418,20 @@ function steerText(kind: JobKind, result: JobResult): string {
+ 			}. Fall back to explaining in prose; if the brief was the problem, re-call demo with a tighter one.`;
+ 		if (kind === "pdf")
+ 			return `${(result as PdfResult).brief}\n\nContinue with what you can establish from the session and flag the gap to the learner.`;
++		if (kind === "animate")
++			return `The animation "${(result as AnimateResult).title}" could not be made: ${
++				(result as AnimateResult).notes ?? "unknown reason"
++			}. Fall back to prose or a static figure; if the brief was the problem, re-call animate with a tighter one.`;
+ 		return `The figure could not be made: ${(result as VisualResult).notes ?? "unknown reason"}. Fall back to prose or mermaid, or re-call visual with a tighter brief.`;
+ 	}
+ 	if (kind === "research")
+ 		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
+ 	if (kind === "pdf")
+ 		return `PDF reading complete — the reader's brief on "${(result as PdfResult).path}" follows, with page citations. Weave it into the lesson and cite pages when you use it:\n\n${(result as PdfResult).brief}`;
++	if (kind === "animate")
++		return `The animation "${(result as AnimateResult).title}" is rendered, checked frame by frame, and plays in the lesson${
++			typeof (result as AnimateResult).durationSec === "number" ? ` (${Math.round((result as AnimateResult).durationSec!)}s)` : ""
++		}. Animator notes: ${(result as AnimateResult).notes ?? "(none)"}.\nReference what it shows as you teach.`;
+ 	if (kind === "demo")
+ 		return `The demo "${(result as DemoResult).title}" is built, headlessly tested, and rendered in the lesson. Builder notes: ${
+ 			(result as DemoResult).notes ?? "(none)"
+@@ -468,6 +509,8 @@ function abortText(kind: JobKind): string {
+ 		return "Research aborted — the learner aborted the research job, so no brief is coming. Acknowledge it in one line and continue teaching without it (or offer to re-dispatch it).";
+ 	if (kind === "demo")
+ 		return "The demo job was aborted by the learner — no demo is coming. Acknowledge it in one line and teach the topic in prose instead (a re-dispatch is fine if the learner wants it).";
++	if (kind === "animate")
++		return "The animation job was aborted by the learner — no animation is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).";
+ 	if (kind === "pdf")
+ 		return "The PDF reading job was aborted by the learner — no brief is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).";
+ 	return "The figure job was aborted by the learner — no figure is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).";
+diff --git a/src/core/index.ts b/src/core/index.ts
+index 406c766..4a377c5 100644
+--- a/src/core/index.ts
++++ b/src/core/index.ts
+@@ -38,6 +38,7 @@ export * from "./events.ts";
+ export * from "./layout.ts";
+ export * from "./plan-tree.ts";
+ export * from "./phases.ts";
++export * from "./teach-slides.ts";
+ export * from "./pending.ts";
+ export * from "./prompt-segments.ts";
+ export * from "./math-delims.ts";
+diff --git a/src/core/pending.ts b/src/core/pending.ts
+index cc8407e..9ebe9ed 100644
+--- a/src/core/pending.ts
++++ b/src/core/pending.ts
+@@ -84,7 +84,7 @@ export const JOB_TOOLS = ["research", "demo", "visual"] as const;
+  *  lenient for forward-compat. The names are the MODEL-FACING tool names
+  *  (research, not researcher; pdf is the PDF-reader dispatch, sources v0
+  *  2026-09). */
+-export const TOGGLEABLE_TOOLS = ["research", "demo", "visual", "pdf"] as const;
++export const TOGGLEABLE_TOOLS = ["research", "demo", "visual", "pdf", "animate"] as const;
+ 
+ /** The keys the settings WRITE side accepts in agent.tools: the plain
+  *  toggleables PLUS the quizzing-mechanics switch (`explain: true` arms
+diff --git a/src/core/ports.ts b/src/core/ports.ts
+index a6441c8..cfad4b1 100644
+--- a/src/core/ports.ts
++++ b/src/core/ports.ts
+@@ -185,6 +185,17 @@ export interface CreateJobInit {
+ /** Mergeable fields — identity (id, kind, chatId, toolCallId, createdAt) is immutable. */
+ export type JobPatch = Partial<Omit<JobRecord, "id" | "kind" | "chatId" | "toolCallId" | "createdAt">>;
+ 
++/** Delivered animation videos (the animate job), one folder per session. */
++export interface AnimationStore {
++	/** Where a job's delivery video is to be written (folder created) and the
++	 *  file name the result records. */
++	reserve(chatId: string, jobId: string): { path: string; file: string };
++	/** Absolute path of a delivered video, or null when absent or invalid. */
++	resolve(chatId: string, file: string): string | null;
++	/** Remove a session's videos (session deletion). */
++	deleteForChat(chatId: string): void;
++}
++
+ export interface JobStore {
+ 	/** Create a running job (keyed by toolCallId for spawn dedup). */
+ 	createJob(init: CreateJobInit): JobRecord;
+diff --git a/src/core/settings.ts b/src/core/settings.ts
+index d9a82a0..5d7d10f 100644
+--- a/src/core/settings.ts
++++ b/src/core/settings.ts
+@@ -332,6 +332,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
+ 	extractor: "cheap",
+ 	auditor: "cheap",
+ 	visualMaker: "vision",
++	animator: "vision",
+ 	pdfReader: "vision",
+ 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
+ };
+diff --git a/src/core/teach-slides.ts b/src/core/teach-slides.ts
+new file mode 100644
+index 0000000..d9e2796
+--- /dev/null
++++ b/src/core/teach-slides.ts
+@@ -0,0 +1,141 @@
++/**
++ * The teaching stage's slide segmentation: a pure, view-only fold over the
++ * projected transcript that assigns every teach-phase part to ONE slide.
++ *
++ * A slide is one teaching step — the teacher's prose, figures, demos and
++ * animations, closed by the question that checks it (quiz / explain /
++ * ask_user_question / a plugin teach question). Sibling questions posed in
++ * the same batch stay on the same slide. Nothing here is stored: the record,
++ * the model context and the phase fold are untouched; the stage is only a
++ * different way of looking at the same transcript.
++ *
++ * Rules:
++ * - Before the teach seam (probe + plan) everything is -1 (not on stage).
++ *   The seam is phaseTimeline's flip message; inside it, teachStepIndex
++ *   says which part boundary teaching starts at (the plan presentation can
++ *   share the message, in an earlier provider step).
++ * - A question CLOSES its slide lazily: the next content part opens the
++ *   following slide, so a question at the transcript tail never leaves an
++ *   empty trailing slide, and adjacent sibling questions share a slide.
++ * - A background result (a sub-agent steer: figure, demo, animation) lands
++ *   on the slide of the tool call that dispatched it, matched by
++ *   toolCallId — results are delivered after the check is answered, but
++ *   they belong to the step that asked for them. Unmatched steers fall on
++ *   the current slide without closing it.
++ * - Learner text messages open a new slide when the previous one is closed
++ *   (they prompt the next step) and otherwise join the current one.
++ * - Data-only marker rows (compaction dividers, context cards) join the
++ *   current slide without opening one.
++ */
++
++import { phaseTimeline, teachStepIndex, type PhaseMessage } from "./phases.ts";
++import { posedPluginQuestionOfPart } from "./tool-parts.ts";
++
++/** The structural slice of a view message the fold reads. */
++export interface SlideMessage extends PhaseMessage {
++	role: "user" | "assistant";
++	parts: ReadonlyArray<PhaseMessage["parts"][number] & { toolCallId?: string }>;
++	metadata?: unknown;
++}
++
++export interface TeachSlides {
++	/** Number of slides (0 before teaching begins). */
++	count: number;
++	/** Slide of each part: parts[messageIndex][partIndex]; -1 = not on stage. */
++	parts: number[][];
++	/** Slide of each message as a whole row (user rows, steer cards, marker
++	 *  rows). For assistant messages: the slide of its first on-stage part,
++	 *  or -1 when none is. */
++	messages: number[];
++}
++
++const QUESTION_PART_TYPES = new Set(["tool-quiz", "tool-explain", "tool-ask_user_question"]);
++
++/** True for a part that poses a teach-phase question (closes its slide). */
++export function isSlideQuestionPart(part: SlideMessage["parts"][number]): boolean {
++	if (part.pluginQuestion !== undefined) return posedPluginQuestionOfPart(part) !== undefined;
++	return QUESTION_PART_TYPES.has(part.type);
++}
++
++/** The dispatching tool call of a sub-agent steer row, if any. */
++function steerToolCallId(message: SlideMessage): string | undefined {
++	const meta = (message.metadata as { subagentResult?: { toolCallId?: unknown } } | undefined)?.subagentResult;
++	return typeof meta?.toolCallId === "string" ? meta.toolCallId : undefined;
++}
++
++function isSteer(message: SlideMessage): boolean {
++	return (message.metadata as { subagentResult?: unknown } | undefined)?.subagentResult != null;
++}
++
++function isMarkerRow(message: SlideMessage): boolean {
++	return message.role === "user" && message.parts.length > 0 && message.parts.every((p) => p.type.startsWith("data-"));
++}
++
++/** Parts that carry nothing to look at on their own: they never open a slide. */
++function isInert(part: SlideMessage["parts"][number]): boolean {
++	return part.type === "step-start";
++}
++
++export function teachSlides(messages: readonly SlideMessage[]): TeachSlides {
++	const phases = phaseTimeline(messages);
++	const parts: number[][] = messages.map((m) => m.parts.map(() => -1));
++	const rows: number[] = messages.map(() => -1);
++	const seam = phases.findIndex((p) => p === "teach");
++	if (seam < 0) return { count: 0, parts, messages: rows };
++
++	const callSlide = new Map<string, number>();
++	let slide = 0;
++	let closed = false;
++	let opened = false;
++	/** Move onto the next slide if the current one was closed by a question. */
++	const open = (): void => {
++		if (closed) {
++			slide++;
++			closed = false;
++		}
++		opened = true;
++	};
++
++	for (let mi = seam; mi < messages.length; mi++) {
++		const m = messages[mi]!;
++		if (m.role === "user") {
++			if (isSteer(m)) {
++				const call = steerToolCallId(m);
++				const target = call !== undefined ? callSlide.get(call) : undefined;
++				rows[mi] = target ?? slide;
++				if (target === undefined) opened = true;
++				continue;
++			}
++			if (isMarkerRow(m)) {
++				rows[mi] = slide;
++				continue;
++			}
++			open();
++			rows[mi] = slide;
++			continue;
++		}
++		const start = mi === seam ? Math.max(0, teachStepIndex(m.parts)) : 0;
++		for (let pi = start; pi < m.parts.length; pi++) {
++			const part = m.parts[pi]!;
++			if (isSlideQuestionPart(part)) {
++				// A sibling question right after another stays on its slide.
++				if (!closed) open();
++				parts[mi]![pi] = slide;
++				closed = true;
++			} else if (isInert(part)) {
++				// Inert boundaries ride the slide of what follows them.
++				parts[mi]![pi] = closed ? slide + 1 : slide;
++			} else {
++				open();
++				parts[mi]![pi] = slide;
++			}
++			if (typeof part.toolCallId === "string") callSlide.set(part.toolCallId, parts[mi]![pi]!);
++		}
++		rows[mi] = parts[mi]!.find((s) => s >= 0) ?? -1;
++	}
++	// A trailing inert part may point one past the last slide; clamp it.
++	const count = opened || closed ? slide + 1 : 0;
++	for (const row of parts) for (let i = 0; i < row.length; i++) if (row[i]! >= count) row[i] = count - 1;
++	for (let i = 0; i < rows.length; i++) if (rows[i]! >= count) rows[i] = count - 1;
++	return { count, parts, messages: rows };
++}
+diff --git a/src/server/chat-handler.ts b/src/server/chat-handler.ts
+index 2ccc1a8..d3f4ee8 100644
+--- a/src/server/chat-handler.ts
++++ b/src/server/chat-handler.ts
+@@ -110,6 +110,7 @@ function settlementErrorText(error: unknown): string {
+ const jobRunner = createJobRunner({
+ 	chatStore: stores.chatStore,
+ 	jobStore: stores.jobStore,
++	animations: stores.animationStore,
+ 	deliver: deliverJobResult,
+ 	// BYOK (owner, 2026-09-22): job engines resolve the chain — role
+ 	// override → slot → NOTHING — read FRESH per job (a settings PUT
+diff --git a/src/server/chats.ts b/src/server/chats.ts
+index ed76af4..32cd3dd 100644
+--- a/src/server/chats.ts
++++ b/src/server/chats.ts
+@@ -175,6 +175,11 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
+ function finishChatRecordDeletion(chatId: string): number {
+ 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
+ 	if (stores.chatStore.deleteChat(chatId)) {
++		try {
++			stores.animationStore.deleteForChat(chatId);
++		} catch (err) {
++			console.error(`[chat ${chatId}] could not remove animations:`, err);
++		}
+ 		discardChatDeliveries(chatId);
+ 		clearTurnFailure(chatId);
+ 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
+diff --git a/src/server/stores.ts b/src/server/stores.ts
+index ca4a833..70d098f 100644
+--- a/src/server/stores.ts
++++ b/src/server/stores.ts
+@@ -10,6 +10,7 @@ import { chatStore } from "../store/chats.ts";
+ import { graphStore } from "../store/graph.ts";
+ import { sourceOrganizationStore } from "../store/source-organization.ts";
+ import { jobStore } from "../store/jobs.ts";
++import { animationStore } from "../store/animations.ts";
+ import { settingsStore } from "../store/settings.ts";
+ import { themeStore } from "../store/themes.ts";
+ import { resolveSettings, type EffectiveSettings } from "../core/settings-resolution.ts";
+@@ -21,6 +22,7 @@ export const stores = {
+ 	graphStore,
+ 	sourceOrganizationStore,
+ 	jobStore,
++	animationStore,
+ 	settingsStore,
+ 	themeStore,
+ };
+diff --git a/src/store/animations.ts b/src/store/animations.ts
+new file mode 100644
+index 0000000..37ed0f9
+--- /dev/null
++++ b/src/store/animations.ts
+@@ -0,0 +1,42 @@
++/**
++ * AnimationStore — the fs adapter for delivered animation videos:
++ * data/animations/<chatId>/<file>.mp4 (implements core/ports.ts
++ * AnimationStore). Ids and file names are validated before they touch a
++ * path; nothing outside the session's folder is ever resolved.
++ */
++
++import * as fs from "node:fs";
++import * as path from "node:path";
++import { PATHS } from "../../config.ts";
++import { isAnimationFileName } from "../core/contracts.ts";
++import type { AnimationStore } from "../core/ports.ts";
++
++const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
++
++function chatDir(chatId: string): string {
++	if (!SAFE_ID.test(chatId)) throw new Error(`Invalid chat id: ${chatId}`);
++	return path.join(/* turbopackIgnore: true */ PATHS.animations, chatId);
++}
++
++export const animationStore: AnimationStore = {
++	reserve(chatId, jobId) {
++		if (!SAFE_ID.test(jobId)) throw new Error(`Invalid job id: ${jobId}`);
++		const dir = chatDir(chatId);
++		fs.mkdirSync(dir, { recursive: true });
++		const file = `${jobId}.mp4`;
++		return { path: path.join(dir, file), file };
++	},
++	resolve(chatId, file) {
++		if (!SAFE_ID.test(chatId) || !isAnimationFileName(file)) return null;
++		const full = path.join(chatDir(chatId), file);
++		try {
++			return fs.statSync(full).isFile() ? full : null;
++		} catch {
++			return null;
++		}
++	},
++	deleteForChat(chatId) {
++		if (!SAFE_ID.test(chatId)) return;
++		fs.rmSync(chatDir(chatId), { recursive: true, force: true });
++	},
++};
+diff --git a/tests/animate.test.tsx b/tests/animate.test.tsx
+new file mode 100644
+index 0000000..6f38cc3
+--- /dev/null
++++ b/tests/animate.test.tsx
+@@ -0,0 +1,186 @@
++/**
++ * The animate job (teaching stage, 2026-11-30): the animator's verify-by-
++ * looking loop over a fake manim runtime, the steer contract, the range
++ * parser's neighbours, and the stage/animation renderers.
++ */
++import React from "react";
++import assert from "node:assert/strict";
++import * as fs from "node:fs";
++import * as os from "node:os";
++import * as path from "node:path";
++import { describe, it } from "node:test";
++import { createFauxCore, fauxAssistantMessage, fauxToolCall, type FauxResponseStep, type ToolCall } from "@earendil-works/pi-ai";
++import { renderToStaticMarkup } from "react-dom/server";
++import type { PiEngine } from "../src/agent/models.ts";
++import { runAnimator, sceneProblem } from "../src/agent/subagents/animator.ts";
++import { manimEnv, renderErrorTail, type ManimRuntime } from "../src/agent/subagents/manim-runtime.ts";
++import { jobTools } from "../src/agent/tools/jobs.ts";
++import { buildSubagentSteer, isAnimationFileName, isSubagentFailure } from "../src/core/contracts.ts";
++import { AnimationOutputCard } from "../components/artifacts/animation-card.tsx";
++import { ChatActionsContext } from "../components/chat.tsx";
++import { TeachStageBar, type TeachStageState } from "../components/teach-stage.tsx";
++
++function scriptedModel(turns: Array<{ toolCalls?: Array<{ toolCallId: string; toolName: string; input: unknown }>; text?: string }>): PiEngine {
++	const steps: FauxResponseStep[] = turns.map((step) =>
++		step.toolCalls
++			? fauxAssistantMessage(
++					step.toolCalls.map((c) => fauxToolCall(c.toolName, c.input as ToolCall["arguments"], { id: c.toolCallId })),
++					{ stopReason: "toolUse" },
++				)
++			: fauxAssistantMessage(step.text ?? ""),
++	);
++	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
++	faux.setResponses(steps);
++	return { model: faux.getModel(), streamFn: faux.streamSimple };
++}
++
++const SCENE = "from manim import *\nclass LessonScene(Scene):\n    def construct(self):\n        self.play(Create(Circle()))\n";
++const BROKEN = "from manim import *\nclass LessonScene(Scene):\n    def construct(self):\n        self.play(Nope())\n";
++
++function fakeRuntime(opts: { available?: boolean } = {}): ManimRuntime & { renders: { code: string; quality: string }[] } {
++	const renders: { code: string; quality: string }[] = [];
++	return {
++		renders,
++		async availability() {
++			return opts.available === false ? { ok: false, reason: "manim missing" } : { ok: true, version: "0.19.0", latex: false };
++		},
++		knownAvailability() {
++			return { ok: opts.available !== false };
++		},
++		async render(code, { workDir, quality }) {
++			renders.push({ code, quality });
++			if (code.includes("Nope()")) return { ok: false, error: "NameError: name 'Nope' is not defined" };
++			const file = path.join(workDir, `${quality}-${renders.length}.mp4`);
++			fs.writeFileSync(file, `video:${quality}`);
++			return { ok: true, videoPath: file };
++		},
++		async sampleFrames() {
++			return { durationSec: 4, frames: [{ atSec: 1, data: "iVBORw0KGgo=", mimeType: "image/png" }] };
++		},
++	};
++}
++
++function tmp(): string {
++	return fs.mkdtempSync(path.join(os.tmpdir(), "lh-animate-test-"));
++}
++
++describe("animator (fake model + fake manim)", () => {
++	it("writes, fails a render, fixes, looks, then renders the delivery video", async () => {
++		const runtime = fakeRuntime();
++		const dir = tmp();
++		const out = path.join(dir, "job_1.mp4");
++		const engine = scriptedModel([
++			{ toolCalls: [{ toolCallId: "c1", toolName: "write_scene", input: { code: BROKEN } }] },
++			{ toolCalls: [{ toolCallId: "c2", toolName: "render_scene", input: {} }] },
++			{ toolCalls: [{ toolCallId: "c3", toolName: "write_scene", input: { code: SCENE } }] },
++			{ toolCalls: [{ toolCallId: "c4", toolName: "render_scene", input: {} }] },
++			{ text: "A circle is drawn over 1s." },
++		]);
++		const result = await runAnimator({ title: "Circle", brief: "draw a circle" }, { engine, runtime, workDir: dir, output: { path: out, file: "job_1.mp4" } });
++		assert.equal(result.video, "job_1.mp4");
++		assert.equal(result.durationSec, 4);
++		assert.equal(result.code, SCENE);
++		assert.equal(result.notes, "A circle is drawn over 1s.");
++		assert.equal(fs.readFileSync(out, "utf8"), "video:final");
++		assert.deepEqual(runtime.renders.map((r) => r.quality), ["preview", "preview", "final"]);
++	});
++
++	it("re-verifies code the model changed after its last look", async () => {
++		const runtime = fakeRuntime();
++		const dir = tmp();
++		const engine = scriptedModel([
++			{ toolCalls: [{ toolCallId: "c1", toolName: "write_scene", input: { code: SCENE } }] },
++			{ toolCalls: [{ toolCallId: "c2", toolName: "render_scene", input: {} }] },
++			{ toolCalls: [{ toolCallId: "c3", toolName: "edit_scene", input: { old_text: "Create(Circle())", new_text: "Nope()" } }] },
++			{ text: "done" },
++		]);
++		const result = await runAnimator({ title: "T", brief: "b" }, { engine, runtime, workDir: dir, output: { path: path.join(dir, "x.mp4"), file: "x.mp4" } });
++		assert.equal(result.video, "");
++		assert.match(result.notes ?? "", /^FAILED: the final scene does not render/);
++		assert.ok(isSubagentFailure("animate", result));
++	});
++
++	it("fails honestly without a manim runtime, before any model call", async () => {
++		const dir = tmp();
++		const result = await runAnimator({ title: "T", brief: "b" }, { engine: scriptedModel([]), runtime: fakeRuntime({ available: false }), workDir: dir, output: { path: path.join(dir, "x.mp4"), file: "x.mp4" } });
++		assert.deepEqual(result, { title: "T", video: "", notes: "FAILED: manim missing" });
++	});
++
++	it("sceneProblem demands the LessonScene class and a manim import", () => {
++		assert.equal(sceneProblem(SCENE), null);
++		assert.match(sceneProblem("from manim import *\nclass Other(Scene): pass") ?? "", /LessonScene/);
++		assert.match(sceneProblem("class LessonScene(Scene): pass") ?? "", /import manim/);
++	});
++});
++
++describe("manim runtime helpers", () => {
++	it("the child environment drops secrets and keeps PATH", () => {
++		const env = manimEnv({ PATH: "/usr/bin", HOME: "/h", OPENAI_API_KEY: "sk-x", ANTHROPIC_API_KEY: "k" } as NodeJS.ProcessEnv);
++		assert.equal(env.OPENAI_API_KEY, undefined);
++		assert.equal(env.ANTHROPIC_API_KEY, undefined);
++		assert.equal(env.HOME, "/h");
++		assert.ok(env.PATH?.startsWith("/usr/bin"));
++	});
++
++	it("a failed render reports the traceback, not the progress noise", () => {
++		const tail = renderErrorTail("Rendering...\nTraceback (most recent call last):\n  File x\nNameError: boom\n");
++		assert.ok(tail.startsWith("Traceback"));
++		assert.ok(tail.endsWith("NameError: boom"));
++	});
++});
++
++describe("animate contract", () => {
++	it("animation file names are plain mp4 names only", () => {
++		assert.ok(isAnimationFileName("job_abc-1.mp4"));
++		assert.ok(!isAnimationFileName("../x.mp4"));
++		assert.ok(!isAnimationFileName("x.mov"));
++	});
++
++	it("the steer tells the teacher what arrived, or how to fall back", () => {
++		const ok = buildSubagentSteer({ id: "j1", kind: "animate", toolCallId: "t1" }, { title: "Limits", video: "j1.mp4", durationSec: 12.4, notes: "n" });
++		assert.match(String(ok.content), /animation "Limits" is rendered.*\(12s\)/);
++		const failed = buildSubagentSteer({ id: "j2", kind: "animate", toolCallId: "t2" }, { title: "Limits", video: "", notes: "FAILED: x" });
++		assert.match(String(failed.content), /could not be made: FAILED: x/);
++	});
++
++	it("the animate tool is offered only when a runtime is available", () => {
++		const base = { chatId: "c", jobStore: {} as never, spawn: () => {} };
++		assert.ok(!("animate" in jobTools({ ...base, animateAvailable: () => false })));
++		assert.ok("animate" in jobTools({ ...base, animateAvailable: () => true }));
++		assert.ok(!("animate" in jobTools(base)), "tests never probe the machine");
++	});
++});
++
++describe("stage + animation renderers", () => {
++	const actions = { chatId: "chat_1", syncFromServer: async () => {}, sendText: () => {}, openSetup: () => {} };
++
++	it("a delivered animation plays from the session-scoped route", () => {
++		const html = renderToStaticMarkup(
++			<ChatActionsContext.Provider value={actions}>
++				<AnimationOutputCard output={{ title: "Limits", video: "job_1.mp4" }} />
++			</ChatActionsContext.Provider>,
++		);
++		assert.ok(html.includes('src="/api/chats/chat_1/animations/job_1.mp4"'));
++		assert.ok(html.includes('data-testid="animation-card"'));
++	});
++
++	it("a failed animation shows its note, no video", () => {
++		const html = renderToStaticMarkup(
++			<ChatActionsContext.Provider value={actions}>
++				<AnimationOutputCard output={{ title: "Limits", video: "", notes: "FAILED: no manim" }} />
++			</ChatActionsContext.Provider>,
++		);
++		assert.ok(html.includes("animation-card-failed"));
++		assert.ok(html.includes("FAILED: no manim"));
++		assert.ok(!html.includes("<video"));
++	});
++
++	it("the stage bar shows the step counter, back/next bounds and the Plan button", () => {
++		const stage = { active: true, current: 0, following: true, slides: { count: 3, parts: [], messages: [] }, back() {}, next() {}, rowVisible: () => true, partVisible: () => true } satisfies TeachStageState;
++		const html = renderToStaticMarkup(<TeachStageBar stage={stage} onOpenPlan={() => {}} />);
++		assert.match(html, /data-testid="teach-stage-counter"[^>]*>1 \/ 3</);
++		assert.match(html, /<button[^>]*data-testid="teach-stage-back"[^>]*disabled=""/);
++		assert.ok(!/<button[^>]*data-testid="teach-stage-next"[^>]*disabled=""/.test(html));
++		assert.ok(html.includes('data-testid="teach-stage-plan"'));
++	});
++});
+diff --git a/tests/question-tools.test.ts b/tests/question-tools.test.ts
+index 753f753..72cca00 100644
+--- a/tests/question-tools.test.ts
++++ b/tests/question-tools.test.ts
+@@ -267,7 +267,7 @@ describe("tool toggles (core/pending.ts + factories)", () => {
+ 		// are built on graded questions — the wedge danger), as are the
+ 		// learner-fs set, plan tools, and probe_done. The settings WRITE side
+ 		// validates against this list (settings-body).
+-		assert.deepEqual(TOGGLEABLE_TOOLS, ["research", "demo", "visual", "pdf"]);
++		assert.deepEqual(TOGGLEABLE_TOOLS, ["research", "demo", "visual", "pdf", "animate"]);
+ 	});
+ 
+ 	it("createProberTools: absent record = full set; explicit false drops exactly that tool; probe_done survives everything", () => {
+diff --git a/tests/render-settings.test.tsx b/tests/render-settings.test.tsx
+index 624b3ad..2a63463 100644
+--- a/tests/render-settings.test.tsx
++++ b/tests/render-settings.test.tsx
+@@ -266,8 +266,8 @@ describe("AgentSection (thin SSR)", () => {
+ 		assert.ok(row.includes('aria-checked="false"'), "stored-off renders off");
+ 	});
+ 
+-	it("renders the owner's FINAL tool list — research, demo, visual, pdf", () => {
+-		assert.deepEqual([...TOGGLE_TOOLS], ["research", "demo", "visual", "pdf"]);
++	it("renders the owner's FINAL tool list — research, demo, visual, pdf, animate", () => {
++		assert.deepEqual([...TOGGLE_TOOLS], ["research", "demo", "visual", "pdf", "animate"]);
+ 		const html = renderToStaticMarkup(<AgentSection agent={undefined} models={undefined} graph={undefined} onSectionChange={() => true} onModelsChange={() => {}} />);
+ 		for (const id of TOGGLE_TOOLS) assert.ok(html.includes(`data-testid="tool-row-${id}"`), id);
+ 	});
+diff --git a/tests/teach-slides.test.ts b/tests/teach-slides.test.ts
+new file mode 100644
+index 0000000..70a819c
+--- /dev/null
++++ b/tests/teach-slides.test.ts
+@@ -0,0 +1,89 @@
++/**
++ * teachSlides — the black teaching stage's view-only segmentation: one slide
++ * per teaching step, closed by the question that checks it.
++ */
++import assert from "node:assert";
++import test from "node:test";
++import type { LhViewMessage } from "../src/core/view.ts";
++import { teachSlides } from "../src/core/teach-slides.ts";
++
++const PROBE_DONE = { type: "tool-probe_done", state: "output-available", output: { ok: true } };
++
++function user(text: string): LhViewMessage {
++	return { id: `u_${text}`, role: "user", parts: [{ type: "text", text }] };
++}
++function assistant(id: string, parts: LhViewMessage["parts"]): LhViewMessage {
++	return { id, role: "assistant", parts };
++}
++const text = (t: string) => ({ type: "text", text: t });
++const quiz = (id: string, nodeId = "n1") => ({ type: "tool-quiz", toolCallId: id, state: "output-available", input: { nodeId } });
++const steer = (id: string, toolCallId: string): LhViewMessage => ({
++	id, role: "user", parts: [{ type: "data-subagent-artifact", data: {} }], metadata: { subagentResult: { jobId: "j", kind: "visual", toolCallId } },
++});
++
++/** probe → plan prefix shared by the cases. */
++const PREFIX: LhViewMessage[] = [
++	user("teach me limits"),
++	assistant("a_probe", [PROBE_DONE]),
++	assistant("a_plan", [{ type: "step-start" }, text("Here is the plan.")]),
++	user("looks good"),
++];
++
++test("no slides before teaching begins", () => {
++	const slides = teachSlides(PREFIX);
++	assert.equal(slides.count, 0);
++	assert.ok(slides.parts.flat().every((s) => s === -1));
++	assert.ok(slides.messages.every((s) => s === -1));
++});
++
++test("each step's prose and its check form one slide; the next prose opens the next", () => {
++	const messages = [
++		...PREFIX,
++		assistant("a1", [{ type: "step-start" }, text("Step one."), quiz("q1")]),
++		assistant("a2", [{ type: "step-start" }, text("Step two."), quiz("q2")]),
++	];
++	const slides = teachSlides(messages);
++	assert.equal(slides.count, 2);
++	assert.deepEqual(slides.parts[4], [0, 0, 0]);
++	assert.deepEqual(slides.parts[5], [1, 1, 1]);
++	assert.ok(slides.parts.slice(0, 4).flat().every((s) => s === -1), "probe/plan stay off stage");
++});
++
++test("a check at the tail leaves no empty trailing slide; sibling checks share a slide", () => {
++	const slides = teachSlides([...PREFIX, assistant("a1", [text("Step."), quiz("q1"), quiz("q2"), { type: "step-start" }])]);
++	assert.equal(slides.count, 1);
++	assert.deepEqual(slides.parts[4], [0, 0, 0, 0]);
++});
++
++test("the plan presentation sharing the seam message stays off stage (step-level seam)", () => {
++	const messages = [
++		user("go"),
++		assistant("a_probe", [PROBE_DONE]),
++		assistant("a_mixed", [{ type: "step-start" }, text("Plan."), { type: "step-start" }, text("Teach."), quiz("q1")]),
++	];
++	const slides = teachSlides(messages);
++	assert.equal(slides.count, 1);
++	assert.deepEqual(slides.parts[2], [-1, -1, 0, 0, 0]);
++});
++
++test("a background result lands on the slide of the call that dispatched it", () => {
++	const messages = [
++		...PREFIX,
++		assistant("a1", [text("Step one."), { type: "tool-animate", toolCallId: "anim1", state: "output-available" }, quiz("q1")]),
++		assistant("a2", [text("Step two."), quiz("q2")]),
++		steer("s1", "anim1"),
++		assistant("a3", [text("Step three.")]),
++	];
++	const slides = teachSlides(messages);
++	assert.equal(slides.messages[6], 0, "the animation belongs to step one");
++	assert.deepEqual(slides.parts[7], [2]);
++	assert.equal(slides.count, 3);
++});
++
++test("learner text after a closed slide opens the next slide", () => {
++	const messages = [...PREFIX, assistant("a1", [text("Step."), quiz("q1")]), user("wait, why?"), assistant("a2", [text("Because.")])];
++	const slides = teachSlides(messages);
++	assert.equal(slides.messages[5], 1);
++	assert.deepEqual(slides.parts[6], [1]);
++	assert.equal(slides.count, 2);
++});

@@ -28,6 +28,48 @@ export interface QuizOption {
 	label: string;
 	value: string;
 	description?: string;
+	/** A small inline SVG picture of this choice (visual checks). */
+	figure?: string;
+}
+
+// ─── question figures (visual checks, 2026-11-30) ───────────────────────────
+// The teacher may attach a small inline SVG to the question and to each
+// option. Figures display as image documents (SvgImage: no scripts run, no
+// app CSS applies); the checks below keep them small and self-contained.
+
+/** Per-figure size cap (characters). */
+export const QUESTION_FIGURE_MAX = 30_000;
+
+/** Why a figure cannot be shown, or null when it can. */
+export function figureProblem(svg: string, where: string): string | null {
+	const text = svg.trim();
+	if (!/^<svg[\s>]/i.test(text) || !/<\/svg>$/i.test(text)) return `${where}: must be one complete <svg>…</svg> element.`;
+	if (text.length > QUESTION_FIGURE_MAX) return `${where}: ${text.length} characters — keep each figure under ${QUESTION_FIGURE_MAX}.`;
+	if (!/\bviewBox\s*=/i.test(text)) return `${where}: needs a viewBox so it scales to the card.`;
+	if (/<script|<foreignObject|\son[a-z]+\s*=/i.test(text)) return `${where}: no scripts, event handlers or foreignObject.`;
+	if (/(?:href|src)\s*=\s*["'](?!#)/i.test(text)) return `${where}: no external references — draw everything inline (#fragment links only).`;
+	return null;
+}
+
+/** Figure problems across a question and its options. */
+function figureProblems(input: { figure?: string; options?: Array<{ figure?: string }> }): string[] {
+	const problems: string[] = [];
+	if (typeof input.figure === "string") {
+		const p = figureProblem(input.figure, "figure");
+		if (p) problems.push(p);
+	}
+	input.options?.forEach((option, i) => {
+		if (typeof option.figure !== "string") return;
+		const p = figureProblem(option.figure, `options[${i}].figure`);
+		if (p) problems.push(p);
+	});
+	return problems;
+}
+
+/** Normalize a figure for display: trimmed, or undefined when unusable. */
+export function displayFigure(svg: unknown): string | undefined {
+	if (typeof svg !== "string") return undefined;
+	return figureProblem(svg, "figure") ? undefined : svg.trim();
 }
 
 // ─── tool input schemas (the question contract) ─────────────────────────────
@@ -43,6 +85,13 @@ const quizOptionProps = {
 	value: Type.Optional(
 		Type.String({
 			description: "Optional machine-readable value returned for the option. Defaults to the label.",
+		}),
+	),
+	figure: Type.Optional(
+		Type.String({
+			description:
+				"Optional picture of this choice: one complete inline <svg> with a viewBox (no scripts, no external references), " +
+				"shown above the label. The label is still required.",
 		}),
 	),
 };
@@ -112,11 +161,13 @@ export function askOptionProblems(options: Array<{ label: string; value?: string
 /** The full quiz authoring contract: option sanity + correctAnswer must be
  *  gradeable. Empty result = a quiz the dock can arm and grade faithfully. */
 export function quizInputProblems(input: {
-	options: Array<{ label: string; value?: string }>;
+	options: Array<{ label: string; value?: string; figure?: string }>;
 	correctAnswer: string | string[];
 	multiSelect?: boolean;
+	figure?: string;
 }): string[] {
 	const { problems, keys } = optionProblems(input.options);
+	problems.push(...figureProblems(input));
 
 	// Preserve exact option keys before trying copy-syntax cleanup — the
 	// same option-aware coercion runs at the display and grading seams.
@@ -161,6 +212,13 @@ export const quizInputBase = Type.Object({
 	question: Type.String({
 		description: "The single quiz question to ask.",
 	}),
+	figure: Type.Optional(
+		Type.String({
+			description:
+				"Optional picture for the question: one complete inline <svg> with a viewBox (no scripts, no external references), " +
+				"shown under the question text.",
+		}),
+	),
 	options: Type.Array(Type.Object(quizOptionProps), {
 		minItems: 2,
 		description:
@@ -419,6 +477,8 @@ export interface QuestionData {
 	 *  records — everything check-shaped. */
 	questionType?: QuizQuestionType;
 	question: string;
+	/** Inline SVG picture under the question (visual checks). */
+	figure?: string;
 	context?: string;
 	mode: QuestionMode;
 	options: QuizOption[]; // display order (post-shuffle)
@@ -481,6 +541,8 @@ export interface ClientQuestion {
 	id: string;
 	kind: QuestionKind;
 	question: string;
+	/** Inline SVG picture under the question (visual checks). */
+	figure?: string;
 	context?: string;
 	mode: QuestionMode;
 	options: QuizOption[];
@@ -560,7 +622,7 @@ export function toggleOther(mode: SelectMode, sel: DockSelection): DockSelection
 
 // ─── options ────────────────────────────────────────────────────────────────
 
-type RawOptions = string | Array<{ label: string; value?: string; description?: string }> | undefined;
+type RawOptions = string | Array<{ label: string; value?: string; description?: string; figure?: string }> | undefined;
 
 export function normalizeOptions(options: RawOptions): QuizOption[] {
 	return normalizeWithPositions(options).map(({ option }) => option);
@@ -573,7 +635,7 @@ function normalizeWithPositions(options: RawOptions): { option: QuizOption; posi
 	// prepareArguments runs pre-validation (see parseOptionsIfString).
 	const coerced = parseOptionsIfString(options);
 	const list = Array.isArray(coerced)
-		? (coerced as Array<{ label: string; value?: string; description?: string }>)
+		? (coerced as Array<{ label: string; value?: string; description?: string; figure?: string }>)
 		: [];
 	return list
 		.map((option, i) => ({
@@ -582,6 +644,7 @@ function normalizeWithPositions(options: RawOptions): { option: QuizOption; posi
 				label: option.label.trim(),
 				value: option.value?.trim() || option.label.trim(),
 				description: option.description?.trim() || undefined,
+				...(displayFigure(option.figure) ? { figure: displayFigure(option.figure) } : {}),
 			},
 		}))
 		.filter(({ option }) => {
@@ -728,6 +791,7 @@ export function toClientQuestion(qd: QuestionData): ClientQuestion {
 		id: qd.id,
 		kind: qd.kind,
 		question: qd.question,
+		...(qd.figure ? { figure: qd.figure } : {}),
 		context: qd.context,
 		mode: qd.mode,
 		options: qd.options,

@@ -185,6 +185,17 @@ export interface CreateJobInit {
 /** Mergeable fields — identity (id, kind, chatId, toolCallId, createdAt) is immutable. */
 export type JobPatch = Partial<Omit<JobRecord, "id" | "kind" | "chatId" | "toolCallId" | "createdAt">>;
 
+/** Delivered animation videos (the animate job), one folder per session. */
+export interface AnimationStore {
+	/** Where a job's delivery video is to be written (folder created) and the
+	 *  file name the result records. */
+	reserve(chatId: string, jobId: string): { path: string; file: string };
+	/** Absolute path of a delivered video, or null when absent or invalid. */
+	resolve(chatId: string, file: string): string | null;
+	/** Remove a session's videos (session deletion). */
+	deleteForChat(chatId: string): void;
+}
+
 export interface JobStore {
 	/** Create a running job (keyed by toolCallId for spawn dedup). */
 	createJob(init: CreateJobInit): JobRecord;

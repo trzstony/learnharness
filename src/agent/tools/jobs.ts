@@ -6,6 +6,7 @@ import type { JobStore } from "../../core/ports.ts";
 import { checkLearnerImage } from "./learner-image.ts";
 import { checkPdfPage } from "./pdf-figure.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
+import { getManimRuntime } from "../subagents/manim-runtime.ts";
 
 /**
  * Async sub-agent job tools (vision §2.5; W2/W6 kinds + the pi-model
@@ -25,7 +26,10 @@ export interface JobToolContext {
 	/** Fire the background runner for a fresh job — fire-and-forget. The
 	 *  input rides along because the spawn happens MID-STREAM, before
 	 *  onFinish persists the tool part — a transcript scan would race it. */
-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
+	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | AnimateInput) => void;
+	/** Whether a local manim runtime is usable (the animate tool is offered
+	 *  only then). Default: the shared runtime's last known probe. */
+	animateAvailable?: () => boolean;
 	/** Search-provider availability, retained for existing composition seams.
 	 *  Research dispatch does not depend on it: web_fetch is keyless and
 	 *  web_search reports a missing provider as a recoverable tool result. */
@@ -81,6 +85,16 @@ export const visualInputSchema = Type.Object({
 	),
 });
 
+export const animateInputSchema = Type.Object({
+	title: Type.String({ description: "Short title for the animation card, e.g. 'Riemann sums converging'." }),
+	brief: Type.String({
+		description:
+			"Precise brief for ONE short animation (5–30s): what appears, in what order, what moves and how, exact formulas " +
+			"and values, which objects carry short labels, what each color stands for (for consistency; no on-screen legends or captions), and what the learner should see at the end. " +
+			"The animator sees NOTHING else of the lesson — a vague brief produces a wrong animation.",
+	}),
+});
+
 export const pdfInputSchema = Type.Object({
 	path: Type.String({ description: "Path to the learner's PDF (relative or absolute), exactly as they gave it." }),
 	question: Type.String({
@@ -99,7 +113,7 @@ function dispatch(
 	kind: JobRecord["kind"],
 	toolCallId: string,
 	ack: string,
-	input: ResearchInput | DemoInput | VisualInput | PdfInput,
+	input: ResearchInput | DemoInput | VisualInput | PdfInput | AnimateInput,
 ): string {
 	const existing = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
 	const job = existing ?? ctx.jobStore.createJob({ kind, chatId: ctx.chatId, toolCallId, input });
@@ -116,6 +130,9 @@ const DEMO_ACK =
 const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
+const ANIMATE_ACK =
+	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
+	"The rendered animation arrives as a new message when ready and plays in the lesson; reference it then.";
 const PDF_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
@@ -140,6 +157,13 @@ const VISUAL_DESCRIPTION =
 	"name the exact page and describe the figure in the brief so the maker can find it. " +
 	"Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
+	"as a new message.";
+const ANIMATE_DESCRIPTION =
+	"Dispatch a background sub-agent that writes a manim (3Blue1Brown-style) scene, renders it locally, LOOKS at sampled frames, " +
+	"iterates until correct, and delivers a short video that plays on the lesson's black stage. Use it when an idea is best " +
+	"understood as motion or transformation over time: a construction built step by step, a limit approached, a function " +
+	"morphing, an algorithm stepping. For a still picture use visual; for something the learner should control use demo. " +
+	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the animation arrives later " +
 	"as a new message.";
 const PDF_DESCRIPTION =
 	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
@@ -191,6 +215,25 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 				return dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input);
 			}),
 		},
+		...(available(ctx)
+			? {
+					animate: {
+						name: "animate",
+						label: "animate",
+						description: ANIMATE_DESCRIPTION,
+						parameters: animateInputSchema,
+						// An unusable runtime fails the CALL (no job is created).
+						execute: serverExecute("animate", animateInputSchema, async (input, { toolCallId, signal }) => {
+							if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
+								const runtime = await getManimRuntime().availability();
+								if (!runtime.ok) throw new Error(`animate is unavailable: ${runtime.reason ?? "manim is not installed"}`);
+							}
+							signal?.throwIfAborted();
+							return dispatch(ctx, "animate", toolCallId, ANIMATE_ACK, input);
+						}),
+					} satisfies AgentTool<typeof animateInputSchema>,
+				}
+			: {}),
 		pdf: {
 			name: "pdf",
 			label: "pdf",
@@ -210,3 +253,11 @@ export type ResearchInput = Static<typeof researchInputSchema>;
 export type DemoInput = Static<typeof demoInputSchema>;
 export type VisualInput = Static<typeof visualInputSchema>;
 export type PdfInput = Static<typeof pdfInputSchema>;
+export type AnimateInput = Static<typeof animateInputSchema>;
+
+function available(ctx: JobToolContext): boolean {
+	if (ctx.animateAvailable) return ctx.animateAvailable();
+	// Tests never probe the machine's Python: the registry stays deterministic.
+	if (process.env.NODE_ENV === "test") return false;
+	return getManimRuntime().knownAvailability()?.ok === true;
+}

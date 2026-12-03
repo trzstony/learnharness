@@ -11,7 +11,8 @@ import { PathText } from "@/components/file-path-chip";
 import { cn } from "@/lib/utils";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
-import { answeredOptionLetters, answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core";
+import { answeredOptionLetters, answerForPresentation, displayFigure, parseAskInput, parseQuizInput } from "@/src/core";
+import { SvgImage } from "@/components/artifacts/svg-image";
 import { useAppearance } from "@/components/settings/appearance";
 import { questionCardLabel, questionCardStandIn } from "@/components/question-dock";
 import {
@@ -145,6 +146,16 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	const askInput = answer.kind === "ask" ? parseAskInput(input) : undefined;
 	const parsedDetails = askInput?.details ?? (answer.kind === "quiz" ? parseQuizInput(input)?.details : undefined);
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
+	// Visual checks: the question's picture and each choice's, by label (the
+	// answer's option order is the learner's shuffled display order).
+	const rawFigures = (input ?? {}) as { figure?: unknown; options?: unknown };
+	const questionFigure = displayFigure(rawFigures.figure);
+	const figureByLabel = new Map(
+		(Array.isArray(rawFigures.options) ? (rawFigures.options as Array<{ label?: unknown; figure?: unknown }>) : [])
+			.filter((o) => typeof o.label === "string" && displayFigure(o.figure))
+			.map((o) => [(o.label as string).trim(), displayFigure(o.figure)!]),
+	);
+	const pictureOptions = figureByLabel.size > 0;
 
 	return (
 		<>
@@ -189,6 +200,11 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			<div ref={questionTextRef} className="mb-3 font-medium">
 				<ToolContentResponse>{answer.questionText}</ToolContentResponse>
 			</div>
+			{questionFigure && (
+				<div className="mb-3 flex justify-center overflow-hidden rounded-lg bg-white/[0.03] p-2" data-answered-figure="">
+					<SvgImage svg={questionFigure} className="max-h-56 w-auto max-w-full" />
+				</div>
+			)}
 			{parsedDetails && (
 				// The details line, same paint as the pending dock (owner,
 				// 2026-10-12): full markdown, LaTeX included.
@@ -200,7 +216,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 			<div className={columns ? "flex min-w-0 flex-col justify-center" : "contents"}>
 
 			{((answer.options?.length ?? 0) > 0 || answer.other) && (
-				<div ref={optionsRef} className="flex flex-col gap-1.5 text-sm">
+				<div ref={optionsRef} className={pictureOptions ? "grid grid-cols-2 gap-1.5 text-sm" : "flex flex-col gap-1.5 text-sm"}>
 					{answer.options?.map((opt) => {
 						const sel = selectedIdx.has(opt.index);
 						const key = isQuiz && correctIdx.has(opt.index);
@@ -210,12 +226,18 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 								key={opt.index}
 								className={cn(
 									"flex items-center gap-2 rounded-lg border px-3 py-1.5",
+									pictureOptions && "flex-wrap",
 									sel && key && "border-success/60 bg-success/10",
 									sel && !key && isQuiz && "border-error/60 bg-error/10",
 									sel && !isQuiz && "border-primary bg-accent",
 									!sel && key && "border-success/40",
 								)}
 							>
+								{figureByLabel.get(opt.label.trim()) && (
+									<span className="flex w-full basis-full justify-center overflow-hidden rounded-md bg-white/[0.03] p-1.5">
+										<SvgImage svg={figureByLabel.get(opt.label.trim())!} className="max-h-32 w-auto max-w-full" />
+									</span>
+								)}
 								{letter && <span data-option-letter={letter} className="w-3 shrink-0 text-center text-xs font-medium text-muted-foreground/70">{letter}</span>}
 								{isQuiz && (
 									// Zapf-Dingbats-derived SVG outlines — the exact LaTeX \ding{51}/

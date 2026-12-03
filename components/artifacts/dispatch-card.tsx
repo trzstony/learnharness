@@ -24,6 +24,7 @@ const KIND_LABEL: Record<JobKind, string> = {
 	demo: "Demo agent",
 	visual: "Figure agent",
 	pdf: "PDF reader",
+	animate: "Animation agent",
 	plugin: "Plugin worker",
 };
 

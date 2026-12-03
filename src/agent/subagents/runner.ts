@@ -7,6 +7,8 @@ import {
 	isWebSourceUrl,
 	piUsageToStep,
 	isBuiltinJobKind,
+	type AnimateResult,
+	type AnimateToolInput,
 	type DemoResult,
 	type DemoToolInput,
 	type BuiltinJobKind,
@@ -27,11 +29,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { ModelRole } from "../../../config.ts";
 import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
-import type { ChatStore, JobStore } from "../../core/ports.ts";
+import type { AnimationStore, ChatStore, JobStore } from "../../core/ports.ts";
 import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
+import { runAnimator } from "./animator.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 import { loadPdfFigureSource, type PdfFigureSource } from "../tools/pdf-figure.ts";
 
@@ -64,13 +67,17 @@ export const researchModelOverride: { current?: PiEngine } = {};
 export const demoModelOverride: { current?: PiEngine } = {};
 export const visualModelOverride: { current?: PiEngine } = {};
 export const pdfModelOverride: { current?: PiEngine } = {};
+export const animateModelOverride: { current?: PiEngine } = {};
 
 /** The dispatch-time tool input (from src/agent/tools/jobs.ts schemas). */
-type JobToolInput = ResearchToolInput | DemoToolInput | VisualToolInput | PdfToolInput;
+type JobToolInput = ResearchToolInput | DemoToolInput | VisualToolInput | PdfToolInput | AnimateToolInput;
 
 export interface JobRunnerDeps {
 	chatStore: ChatStore;
 	jobStore: JobStore;
+	/** Where animate jobs write their delivery videos. Absent (tests that
+	 *  never animate): an animate job fails honestly. */
+	animations?: AnimationStore;
 	/**
 	 * Hand a finished job's steer to the session delivery registry. The
 	 * promise tracks durable marker acceptance, but the worker never waits
@@ -127,6 +134,7 @@ const KIND_ROLE: Record<BuiltinJobKind, ModelRole> = {
 	demo: "demoBuilder",
 	visual: "visualMaker",
 	pdf: "pdfReader",
+	animate: "animator",
 };
 
 export function createJobRunner(deps: JobRunnerDeps): JobRunner {
@@ -178,6 +186,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			demoBuilder: demoModelOverride,
 			visualMaker: visualModelOverride,
 			pdfReader: pdfModelOverride,
+			animator: animateModelOverride,
 		};
 		return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]);
 	}
@@ -190,6 +199,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		demo: (jobId, engine, input, loop) => runDemoJob(jobId, engine, input, loop),
 		visual: (jobId, engine, input, loop) => runVisualJob(jobId, engine, input, loop),
 		pdf: (jobId, engine, input, loop) => runPdfJob(jobId, engine, input, loop),
+		animate: (jobId, engine, input, loop) => runAnimateJob(jobId, engine, input, loop),
 	};
 
 	async function runJob(jobId: string, input?: JobToolInput): Promise<void> {
@@ -221,10 +231,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				| DemoToolInput
 				| VisualToolInput
 				| PdfToolInput
+				| AnimateToolInput
 				| undefined;
 			const pdf = resolved as PdfToolInput | undefined;
-			const failure: ResearchResult | DemoResult | VisualResult | PdfResult =
-				job.kind === "research"
+			const failure: ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult =
+				job.kind === "animate"
+					? { title: animateTitle(resolved as AnimateToolInput | undefined), video: "", notes: `FAILED: ${reason}` }
+					: job.kind === "research"
 					? { brief: `Research failed: ${reason}`, sources: [] }
 					: job.kind === "demo"
 						? {
@@ -304,7 +317,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * Save the computation outcome and session delivery obligation together.
 	 * Worker liveness ends after cleanup, not after a lesson consumes the result.
 	 */
-	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult): Promise<void> {
+	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult): Promise<void> {
 		const job = jobStore.getJob(jobId);
 		if (!job) return;
 		// Aborted mid-run (abortJob flips the record before
@@ -508,6 +521,50 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 	}
 
+	// ─── animate (teaching stage, 2026-11-30) ─────────────────────────────────
+
+	async function runAnimateJob(
+		jobId: string,
+		model: PiEngine | undefined,
+		passedInput: JobToolInput | undefined,
+		loop: LoopContext,
+	): Promise<void> {
+		const ctx = jobContext(jobId);
+		if (!ctx) return;
+		const { job } = ctx;
+
+		const input = (passedInput ?? resolveInput(job, passedInput)) as AnimateToolInput | undefined;
+		const title = animateTitle(input);
+		const brief = typeof input?.brief === "string" ? input.brief : "";
+		const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-animate-"));
+		try {
+			if (!deps.animations) throw new Error("animation storage is not configured");
+			const output = deps.animations.reserve(job.chatId, job.id);
+			jobStore.updateJob(jobId, { activity: "writing scene" });
+			const result = await runAnimator(
+				{ title, brief },
+				{
+					engine: model,
+					workDir,
+					output,
+					abortSignal: loop.abortSignal,
+					chatId: loop.chatId,
+					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+				},
+			);
+			if (!result.video && stillRunning(jobId)) jobStore.updateJob(jobId, { error: result.notes ?? "animation failed" });
+			await finishJob(jobId, result);
+		} catch (err) {
+			if (loop.abortSignal.aborted) return;
+			const reason = err instanceof Error ? err.message : String(err);
+			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
+			await finishJob(jobId, { title, video: "", notes: `FAILED: ${reason}` });
+		} finally {
+			await fs.rm(workDir, { recursive: true, force: true });
+		}
+	}
+
 	// ─── pdf reading (sources v0) ────────────────────────────────────────────
 
 	async function runPdfJob(
@@ -551,6 +608,10 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 }
 
 // ─── module-level pure helpers ──────────────────────────────────────────────
+
+function animateTitle(input: AnimateToolInput | undefined): string {
+	return typeof input?.title === "string" && input.title.trim() ? input.title : "Animation";
+}
 
 /** Failure shape (W6 brief): html === "" with "FAILED: …" notes. */
 function isDemoFailure(result: DemoResult): boolean {

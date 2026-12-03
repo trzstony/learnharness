@@ -106,6 +106,7 @@ import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewStat
 import type { JobRecord, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
 import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
 import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
+import { TeachStageBar, useTeachStage } from "@/components/teach-stage";
 import {
 	CompactionCutDivider,
 	CompactionMomentDivider,
@@ -1248,6 +1249,31 @@ export function Chat({
 	// The live plan popup (wave 4): opened by any transcript plan block, the
 	// top-bar plan chip, and the dock band's marginalia.
 	const [planOpen, setPlanOpen] = useState(false);
+	// The black teaching stage (owner, 2026-11-30): teaching sessions past the
+	// teach seam show one step per slide on pure black. View-only.
+	const stage = useTeachStage(messages, {
+		enabled: kind !== "practice",
+		chatId,
+		keysEnabled: !pending && !pendingPlugin,
+		scroller: transcriptElement,
+	});
+	// On stage the composer only appears when the lesson would otherwise
+	// dead-end: the teacher is idle and nothing waits to be answered.
+	const stageComposer = !stage.active || (!busy && !pending && !pendingPlugin && !unreadablePlugin);
+	// Magnetic animations (owner, 2026-12-01): on stage a full-screen clip
+	// snaps into view when a scroll ends near it (proximity snap; the clip's
+	// snap point is in globals.css). Off while the teacher streams, so the
+	// snap never fights the transcript's stick-to-bottom following.
+	useEffect(() => {
+		if (!transcriptElement) return;
+		const snap = stage.active && !busy;
+		transcriptElement.style.scrollSnapType = snap ? "y proximity" : "";
+		transcriptElement.style.overflowX = stage.active ? "hidden" : "";
+		return () => {
+			transcriptElement.style.scrollSnapType = "";
+			transcriptElement.style.overflowX = "";
+		};
+	}, [transcriptElement, stage.active, busy]);
 	// Real plan presence — gates the marginalia's clickable flank. A JSX
 	// element is always truthy; gating on the node alone mounted a phantom
 	// (invisible, clickable) button in the bottom-right whenever a question
@@ -1640,7 +1666,7 @@ export function Chat({
 		    dock overlays the column bottom (outside the scroller); a spacer in
 		    the transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (no-wrap inline code/math, globals.css). */}
-		<div data-session-surface="" className="flex h-dvh">
+		<div data-session-surface="" data-teach-stage={stage.active ? "" : undefined} className={stage.active ? "fixed inset-0 z-30 flex h-dvh" : "flex h-dvh"}>
 			<div className="flex min-w-0 flex-1 flex-col">
 				{/* The top bar is its own block (owner, top-fade round 4): in flow
 				    above the scroller on the plain page background — no gradient. Its
@@ -1652,6 +1678,9 @@ export function Chat({
 				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
 				    LH wordmark band, so the header's border-b continues that
 				    band's bottom edge as one line across the app (owner, round 6). */}
+				{stage.active ? (
+					<TeachStageBar stage={stage} onOpenPlan={planTree ? () => setPlanOpen(true) : undefined} />
+				) : (
 				<TopBar
 					// While renaming the bar is NOT a drag surface: app-region:drag
 					// would eat the mousedown, so click-to-escape (below) could
@@ -1764,6 +1793,7 @@ export function Chat({
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
+				)}
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} className="relative flex min-h-0 flex-1">
@@ -1780,7 +1810,7 @@ export function Chat({
 							)}
 
 							{messages.map((m, mi) =>
-								m.role === "user" && isSubagentSteer(m) ? (
+								!stage.rowVisible(mi, m.role) ? null : m.role === "user" && isSubagentSteer(m) ? (
 									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
 									// artifact card sits in the transcript column directly, full width
 									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
@@ -1858,7 +1888,8 @@ export function Chat({
 									PREPENDED, never a replacement branch: the teach group is a real
 									message with content — a replacement ternary swallowed the entire
 									first lesson block (the Lacan session, 2026-09-27). */}
-									{m.role === "assistant" &&
+									{!stage.active &&
+									m.role === "assistant" &&
 									mi > 0 &&
 									phases[mi] === "teach" &&
 									phases[mi - 1] !== "teach" &&
@@ -1900,6 +1931,7 @@ export function Chat({
 									<Message from="assistant" className="max-w-full" data-older-transcript-row={mi < newestTurnFrom ? "" : undefined}>
 									<MessageContent className="w-full">
 											{m.parts.map((part, pi) => {
+												if (!stage.partVisible(mi, pi)) return null;
 												if (part.pluginProblem) return <ProblemCard key={pi} part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />;
 												if (part.pluginQuestion) return <PluginQuestionPart key={pi} part={part} chatId={chatId} />;
 												const isLastPart = mi === messages.length - 1 && pi === m.parts.length - 1;
@@ -1950,7 +1982,7 @@ export function Chat({
 													case "step-start":
 														return <Fragment key={`step-${pi}`}>
 															{renderSideEntry(sideEntries.get(m.id)?.get(pi))}
-															{teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
+															{stage.active ? null : teachBoundary ? <PhaseDivider phase="teach" /> : pi > 0 ? <Separator className="my-3" /> : null}
 														</Fragment>;
 													case "data-plan-block":
 														// The plan in the chat (wave 4): a frozen snapshot
@@ -2027,7 +2059,7 @@ export function Chat({
 									<Shimmer duration={1}>COMPACTING CONTEXT…</Shimmer>
 								</span>
 							)}
-							{(status === "submitted" || turnInFlight) && (
+							{(status === "submitted" || turnInFlight) && stage.following && (
 								<PendingTurnIndicator evaluating={evaluating} />
 							)}
 							{openingError && <p role="alert" className="text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
@@ -2106,6 +2138,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={setDockReserve}
+					stage={stage.active}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
@@ -2127,7 +2160,7 @@ export function Chat({
 							)
 						)
 					}
-					composer={
+					composer={!stageComposer ? null : (
 						<ChatSessionComposer
 							// Stop aborts ANY in-flight turn (stream-reattach wave): the
 							// square renders while a reattached/wake turn runs too — the
@@ -2151,7 +2184,7 @@ export function Chat({
 							onNext={sendNext}
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
 						/>
-					}
+					)}
 					onSubmitAnswer={(output) => {
 						if (!pending) return;
 						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
@@ -2419,6 +2452,7 @@ export function DockOverlay({
 	cliContextWindow,
 	pricing,
 	composer,
+	stage = false,
 	onSubmitAnswer,
 	chatId,
 	onModelChange,
@@ -2480,6 +2514,9 @@ export function DockOverlay({
 	cliContextWindow: ReturnType<typeof cliContextWindowOf>;
 	pricing?: SessionPricing;
 	composer: React.ReactNode;
+	/** On the black teaching stage: no stats row, and the band disappears
+	 *  entirely when it would only hold an absent composer. */
+	stage?: boolean;
 	onSubmitAnswer: (output: QuestionAnswerData) => void;
 	/** The model control's pass-through (the stats bar hosts it). */
 	chatId: string;
@@ -2914,11 +2951,25 @@ export function DockOverlay({
 		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
 	});
 
+	// On stage with nothing to answer and no composer: the band is gone.
+	const stageEmpty = stage && !pending && !pluginQuestion && !unreadablePlugin && !practice && !pluginPractice && composer == null;
+	// On stage the band stays out of the way of the slide (owner, 2026-12-01):
+	// it pops up only once the learner has scrolled to the slide's end. Kept
+	// mounted (drafts, focus and measurements survive); hidden = transparent,
+	// faded, slid down and inert. The scroll-down disc stays as the cue.
+	const stageTucked = stage && !isAtBottom;
 	return (
-		<div className="pointer-events-none absolute inset-x-0 bottom-0" style={{ right: sbInset }}>
-			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
-			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+		<div className={stageEmpty ? "hidden" : "pointer-events-none absolute inset-x-0 bottom-0"} style={{ right: sbInset }}>
+			<div className={cn("h-24 bg-gradient-to-t from-background via-background/85 to-transparent transition-opacity duration-200", stageTucked && "opacity-0")} />
+			<div ref={blockRef} className={cn("relative pb-5 transition-colors duration-200", stageTucked ? "bg-transparent" : "bg-background")}>
+				<div
+					ref={dockRef}
+					data-dock-width={adaptedW ?? undefined}
+					data-stage-tucked={stageTucked ? "" : undefined}
+					inert={stageTucked}
+					className={cn(DOCK, stage && "transition-[opacity,transform] duration-200 ease-out", stageTucked && "translate-y-6 opacity-0")}
+					style={adaptedW ? { maxWidth: adaptedW } : undefined}
+				>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
@@ -3019,7 +3070,7 @@ export function DockOverlay({
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}
-					<StatsBar
+					{!stage && <StatsBar
 						turns={turns}
 						contextTokens={contextTokens}
 						cliContextWindow={cliContextWindow}
@@ -3027,7 +3078,7 @@ export function DockOverlay({
 						dictationSlot={dictationSlot}
 						chatId={chatId}
 						onModelChange={onModelChange}
-					/>
+					/>}
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
 					    top edge — above the composer shell AND the stats row, in

@@ -821,6 +821,7 @@ function SessionsSidebar() {
 
 	return (
 		<aside
+			data-app-sidebar=""
 			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>

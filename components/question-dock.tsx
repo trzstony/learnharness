@@ -12,7 +12,9 @@ import { PathInput, pathInputClassName } from "@/components/path-input";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { QuestionPreview } from "@/components/question-preview";
+import { SvgImage } from "@/components/artifacts/svg-image";
 import { cn } from "@/lib/utils";
+import { displayFigure } from "@/src/core";
 import {
 	buildAnswer,
 	toClientQuestion,
@@ -66,6 +68,10 @@ const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-fo
 const QC_QUESTION = "mb-3 font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
 const QC_OPTION_LIST = "flex flex-col gap-2 pb-2";
+/** Visual checks: picture options lay out as a grid of cards. */
+const QC_OPTION_GRID = "grid grid-cols-2 gap-2 pb-2";
+const QC_FIGURE = "mb-3 flex justify-center overflow-hidden rounded-lg bg-white/[0.03] p-2";
+const QC_OPTION_FIGURE = "flex w-full justify-center overflow-hidden rounded-md bg-white/[0.03] p-1.5";
 const QC_OPTION_ROW = "flex items-center gap-3 rounded-lg border px-3 py-2 text-left text-sm outline-none transition-colors";
 const QC_OPTION_MARK = "flex size-4 shrink-0 items-center justify-center border";
 const QC_OPTION_LETTER = "text-[0.625rem] font-medium leading-none";
@@ -432,6 +438,7 @@ function QuestionDockForm({
 			// view (never collapsed) and the answered card tucks the explanation.
 			questionType: kind === "quiz" ? normalizeQuizType((input as { type?: unknown }).type) : undefined,
 			question: input.question,
+			...(displayFigure((input as { figure?: unknown }).figure) ? { figure: displayFigure((input as { figure?: unknown }).figure) } : {}),
 			context: input.details,
 			mode,
 			options: ordered,
@@ -900,6 +907,11 @@ function QuestionDockForm({
 			<div className={QC_QUESTION}>
 				<ToolContentResponse>{qd.question}</ToolContentResponse>
 			</div>
+			{qd.figure && (
+				<div className={QC_FIGURE} data-question-figure="">
+					<SvgImage svg={qd.figure} className="max-h-64 w-auto max-w-full" />
+				</div>
+			)}
 			{qd.context && (
 				<div className={QC_CONTEXT}>
 					<ToolContentResponse>{qd.context}</ToolContentResponse>
@@ -907,9 +919,11 @@ function QuestionDockForm({
 			)}
 		</div>
 	);
+	// Visual checks: any option with a picture turns the list into cards.
+	const pictureOptions = qd.options.some((opt) => opt.figure);
 	const optionList = qd.mode === "text" ? null : (
 		<div ref={optionsRef} data-question-options="">
-			<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
+			<div className={pictureOptions ? QC_OPTION_GRID : QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
 				{qd.options.map((opt, i) => {
 					const isSel = sel.selected.has(i);
 					const letter = displayedOptionLetter(qd.optionOrder, i + 1);
@@ -923,10 +937,21 @@ function QuestionDockForm({
 							onClick={() => toggle(i)}
 							className={cn(
 								QC_OPTION_ROW,
+								pictureOptions && "flex-col items-stretch gap-2",
 								isSel ? "border-primary bg-accent" : "hover:bg-accent/50",
 								i === kbdIdx && !isSel && "ring-1 ring-border bg-accent/40",
 							)}
 						>
+							{pictureOptions && (
+								<span className={QC_OPTION_FIGURE} data-option-figure="">
+									{opt.figure ? (
+										<SvgImage svg={opt.figure} className="max-h-40 w-auto max-w-full" />
+									) : (
+										<span className="h-24" aria-hidden />
+									)}
+								</span>
+							)}
+							<span className={pictureOptions ? "flex items-center gap-3" : "contents"}>
 							<span
 								className={cn(
 									QC_OPTION_MARK,
@@ -959,6 +984,7 @@ function QuestionDockForm({
 									</ToolContentResponse>
 								)}
 							</span>
+							</span>
 						</button>
 					);
 				})}
@@ -974,7 +1000,7 @@ function QuestionDockForm({
 						className={cn(
 							// Option-row layout + radio circle (owner); the dashed
 							// outline stays — this is the deliberate non-answer.
-							QC_OPTION_ROW, "border-dashed",
+							QC_OPTION_ROW, "border-dashed", pictureOptions && "col-span-2",
 							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
 							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
 						)}
@@ -1001,7 +1027,7 @@ function QuestionDockForm({
 						data-kbdrow={optionCount}
 						onClick={selectOther}
 						className={cn(
-							QC_OPTION_ROW,
+							QC_OPTION_ROW, pictureOptions && "col-span-2",
 							sel.otherSelected ? "border-primary bg-accent" : "border-dashed hover:bg-accent/50",
 							kbdIdx === optionCount && !sel.otherSelected && "ring-1 ring-border bg-accent/40",
 						)}
