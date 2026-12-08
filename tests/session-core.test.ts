@@ -318,6 +318,9 @@ describe("send (one input event, verbatim consumption)", () => {
 		const settle = () => new Promise((r) => setTimeout(r, 0));
 
 		push({ type: "message_start", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }] } });
+		await settle();
+		const liveThinking = () => m.getState().messages.at(-1)!.parts.find(p => p.type === "reasoning" && p.state === "streaming");
+		assert.equal(liveThinking()?.text, "hmm");
 		for (const text of ["Hel", "Hello", "Hello wor", "Hello world"]) {
 			push(partial([{ type: "thinking", thinking: "hmm" }, { type: "text", text }]));
 			await settle();
@@ -328,14 +331,20 @@ describe("send (one input event, verbatim consumption)", () => {
 		assert.equal(assistants.length, 1, "one streaming message, replaced in place");
 		assert.equal(m.getState().messages.at(-1)!.parts.filter((p) => p.type === "text").length, 1);
 		assert.equal(m.getState().messages.at(-1)!.parts.at(-1)!.text, "Hello world");
+		assert.equal(liveThinking(), undefined, "prose replaces the thinking indicator");
 		// Stable id across updates → stable view-part keys (no per-chunk
 		// remount of the whole transcript, mermaid included).
 		const idMid = (assistants[0] as { id?: string }).id;
 		assert.match(idMid ?? "", /^c_/, "client-minted slot id");
 
-		push({ type: "message_end", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Hello world" }], stopReason: "stop" } });
+		const finalContent = [{ type: "text", text: "Hello world" }, { type: "thinking", thinking: "Checking the answer" }];
+		push(partial(finalContent));
+		await settle();
+		assert.equal(liveThinking()?.text, "Checking the answer", "trailing reasoning stays live even when projected above prose");
+		push({ type: "message_end", message: { role: "assistant", content: finalContent, stopReason: "stop" } });
 		await settle();
 		assert.equal(m.getState().nativeMessages.at(-1)?.id, idMid, "same live slot through message_end, before canonical adoption");
+		assert.equal(liveThinking(), undefined, "the thinking indicator stops before the rest of the turn settles");
 		push({ type: "agent_end", messages: [] });
 		push("[DONE]");
 		await done;
@@ -434,6 +443,7 @@ describe("send (one input event, verbatim consumption)", () => {
 		assert.equal(parts[0]!.state, "input-available", "the clean placeholder is IGNORED — the dock mounts on it");
 		assert.equal(parts[1]!.state, "output-error");
 		assert.equal(parts[1]!.errorText, "correctAnswer does not match any option value");
+		assert.equal(parts[1]!.retrying, true);
 		// turn_end carries the placeholder as a toolResult MESSAGE (details:
 		// null — tool-execute questionResult): it must not flip the part to
 		// output-available either — the AnsweredCard would read .dismissed off
@@ -457,6 +467,11 @@ describe("send (one input event, verbatim consumption)", () => {
 		const afterTurnEnd = m.getState().messages.flatMap((v) => v.parts).filter((p) => p.type === "tool-quiz");
 		assert.equal(afterTurnEnd[0]!.state, "input-available", "the placeholder toolResult keeps the dock's mount state");
 		assert.equal(afterTurnEnd[0]!.output, undefined, "no null output ever reaches the AnsweredCard");
+		push({ type: "message_start", message: assistantMsg("resumed", "") });
+		await settle();
+		const failedCall = m.getState().messages.flatMap(v => v.parts).find(p => p.toolCallId === "bad1");
+		assert.equal(failedCall?.state, "output-error", "keep the failure for question validation");
+		assert.equal(failedCall?.retrying, undefined, "the retry line clears when the teacher resumes");
 		push({ type: "agent_end", messages: [] });
 		push("[DONE]");
 		await done;

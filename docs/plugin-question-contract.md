@@ -3,8 +3,7 @@
 Custom teaching questions share the native question lifecycle. This contract describes
 the matching source/build. Match the target app using the downloaded skill's `bundle.json`;
 API v1 alone does not identify every available capability. Exact types live in
-`src/core/plugin-questions.ts` and the matching type-only SDK. For practice, use the
-separate [problem contract](plugin-problem-contract.md), not teaching enrollment.
+`src/core/plugin-questions.ts` and the matching type-only SDK.
 
 ## 1. Scope and ownership
 
@@ -43,7 +42,7 @@ question grading. The ordinary teacher reviews the saved answer and any observat
 1–128 characters; labels/descriptions must contain non-whitespace text. Contract versions
 are positive safe integers, independent of package version. `showThinking` is required
 plugin policy, not model-authored. At least one variant is required: probe contributes
-only to prober, teach only to teacher; no practice enrollment is implied.
+only to prober, teach only to teacher.
 
 The host builds native posing tools, not plugin `execute` handlers. Names follow native
 tool admission rules. Ordinary tools, questions, problems and instructions from a package

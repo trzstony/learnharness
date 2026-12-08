@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { standardFontsDir } from "./pdf-ops";
 import { svgImageSource } from "../../../lib/svg-image-source";
+import { prepareDemoMath } from "./demo-math.ts";
 
 /**
  * Verification engines for sub-agents: demos use the app's own Electron
@@ -390,7 +391,7 @@ export async function runDemoOnPage(page: import("puppeteer-core").Page, html: s
 	try {
 		let cleanup: (() => Promise<void>) | undefined;
 		try {
-			cleanup = await loadIsolatedPage(page, html);
+			cleanup = await loadIsolatedPage(page, await prepareDemoMath(html));
 			await new Promise((resolve) => setTimeout(resolve, settleMs));
 			if (opts.probe) {
 				try {

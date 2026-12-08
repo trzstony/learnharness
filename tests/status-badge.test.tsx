@@ -7,10 +7,7 @@ import { it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AnsweredCard } from "../components/answered-card.tsx";
-import { ConcludeCard } from "../components/practice-cards.tsx";
-import { renderWithInteractionLayers } from "./interaction-layer-render.tsx";
 import { buildAnswer, type QuestionData } from "../src/core/question-core.ts";
-import type { ArtifactPartProps } from "../src/core";
 
 const badgeSelector = '[data-slot="status-badge"]';
 const baseClasses = ["rounded", "px-1.5", "py-0.5", "font-ui", "text-xs", "font-medium", "uppercase", "tracking-wide"];
@@ -67,7 +64,7 @@ it("StatusBadge uses the supplied CSS color and exact 15% oklab background, safe
 	}
 });
 
-for (const file of ["answered-card.tsx", "practice-cards.tsx"]) {
+for (const file of ["answered-card.tsx"]) {
 	it(`${file} adopts the shared StatusBadge instead of duplicating chip markup`, () => {
 		const source = readFileSync(new URL(`../components/${file}`, import.meta.url), "utf8");
 		assert.match(source, /import \{ StatusBadge \} from "@\/components\/ui\/status-badge"/);
@@ -113,43 +110,4 @@ it("AnsweredCard keeps dismissed questions as a skipped line without a badge", (
 	const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
 	assert.match(html, /skipped/);
 	assert.equal(parseHTML(html).document.querySelector(badgeSelector), null);
-});
-
-function conclude(outcome?: string) {
-	const part: ArtifactPartProps["part"] = {
-		type: "tool-conclude",
-		state: "output-available",
-		toolCallId: "badge-conclude",
-		input: { outcome, verdict: "Verdict fixture" },
-		reveal: "Reveal fixture",
-	};
-	return renderWithInteractionLayers(<ConcludeCard part={part} />);
-}
-
-for (const [outcome, label, color] of [
-	["solved", "Solved", "var(--lh-success)"],
-	["solvedWithHints", "Solved with hints", "var(--lh-warning)"],
-	["surrendered", "Surrendered", "var(--lh-error)"],
-	["movedOn", "Moved on", undefined],
-] as const) {
-	it(`ConcludeCard preserves the ${outcome} badge and surrounding content`, () => {
-		const html = conclude(outcome);
-		assertAppearance(badgeFrom(html), label, color);
-		assert.match(html, /Concluded/);
-		assert.match(html, /Verdict fixture/);
-		assert.match(html, /Reveal fixture/);
-	});
-}
-
-it("ConcludeCard preserves dismissal as one muted line without badge, verdict or reveal", () => {
-	const html = conclude("dismissed");
-	assert.match(html, /Problem dismissed\./);
-	assert.equal(parseHTML(html).document.querySelector(badgeSelector), null);
-	assert.doesNotMatch(html, /Verdict fixture|Reveal fixture|Concluded/);
-});
-
-it("ConcludeCard keeps absent and unknown outcomes free of badges", () => {
-	for (const outcome of [undefined, "unknown"]) {
-		assert.equal(parseHTML(conclude(outcome)).document.querySelector(badgeSelector), null);
-	}
 });

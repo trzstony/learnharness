@@ -188,28 +188,25 @@ describe("session text fields keep keystrokes local", () => {
 		assert.equal(readPathInput(editor), "refused send restored", "a remounted composer takes the current owner ref");
 	});
 
-	it("composer keeps dictation, busy steering/stop, compaction gating, and Next affordances", async () => {
+	it("composer keeps dictation, busy steering/stop, and compaction gating", async () => {
 		let update!: (patch: Partial<typeof flags>) => void;
-		let flags = { busy: false, sendAllowed: true, dictationActive: false, nextProblem: true };
+		let flags = { busy: false, sendAllowed: true, dictationActive: false };
 		let sends = 0;
 		let stops = 0;
-		let nexts = 0;
 		function Parent() {
 			const [state, setState] = useState(flags);
 			update = patch => { flags = { ...flags, ...patch }; setState(flags); };
 			return <ChatSessionComposer {...state} value="" revision={0} onChange={() => {}}
-				onSend={() => { sends++; }} onStop={() => { stops++; }} onNext={() => { nexts++; }} />;
+				onSend={() => { sends++; }} onStop={() => { stops++; }} />;
 		}
 		const host = await mount(<Parent />);
 		const submit = async () => { await act(async () => { host.querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })); }); };
-		assert.ok(host.querySelector('[aria-label="Next problem"]'));
 		await submit();
-		assert.equal(nexts, 1);
 		await act(async () => { update({ dictationActive: true }); });
 		assert.equal(host.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.disabled, false);
 		await submit();
 		assert.equal(sends, 1, "empty input still allows finish-first dictation send");
-		await act(async () => { update({ busy: true, dictationActive: false, nextProblem: false }); });
+		await act(async () => { update({ busy: true, dictationActive: false }); });
 		assert.ok(host.querySelector('[aria-label="Stop"]'));
 		await submit();
 		assert.equal(stops, 1);

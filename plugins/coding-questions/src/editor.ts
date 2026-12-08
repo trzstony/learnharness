@@ -4,7 +4,7 @@ import { standardKeymap, history, historyKeymap, indentMore, insertNewlineAndInd
 import { bracketMatching, indentUnit, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
-import type { PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginProblemEditorHandle, PluginProblemEditorProps } from "learnharness-plugin-api";
+import type { PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
 import { isReady, normalizeLineEndings, type CodingPayload, type CodingQuestionPayload } from "./contract.ts";
 import { supportsSyntaxDiagnostics, syntaxDiagnosticsExtension } from "./diagnostics.ts";
 
@@ -149,18 +149,6 @@ function mountCodeEditor(container: HTMLElement, props: CodeEditorProps): Plugin
 
 export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<CodingQuestionPayload>): PluginQuestionEditorHandle {
   return mountCodeEditor(container, props);
-}
-
-/** Adapt only the public controlled-state vocabulary; no fabricated question identity. */
-export function mountSubmissionEditor(container: HTMLElement, props: PluginProblemEditorProps<CodingPayload>): PluginProblemEditorHandle {
-  const handle = mountCodeEditor(container, {
-    input: props.input, signal: props.signal, active: props.active,
-    answer: props.submission, onChange: props.onChange,
-  });
-  return {
-    ...handle,
-    update(next) { handle.update({ answer: next.submission, active: next.active }); },
-  };
 }
 
 export function mountAnswered(container: HTMLElement, props: {

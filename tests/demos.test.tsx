@@ -51,6 +51,7 @@ import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { demoInputSchema, jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
 import { runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
+import { prepareDemoMath } from "../src/agent/subagents/demo-math.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, demoModelOverride, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
@@ -201,6 +202,17 @@ function noChromeHeadless(): HeadlessApi {
 // ─── 1. bridge injection + reducer ───────────────────────────────────────────
 
 describe("demo bridge", () => {
+	it("adds KaTeX and offline fonts only to demos using the math contract", async () => {
+		const plain = "<!doctype html><html><body>Plain demo</body></html>";
+		assert.equal(await prepareDemoMath(plain), plain);
+		const html = String.raw`<!doctype html><html><head><meta charset="utf-8"><script>renderDemoMath;</script></head><body><span data-tex="\frac{1}{2}"></span></body></html>`;
+		const prepared = await prepareDemoMath(html);
+		assert.ok(prepared.startsWith('<!doctype html><html><head><meta charset="utf-8">'));
+		assert.match(prepared, /data:font\/woff2;base64,/);
+		assert.doesNotMatch(prepared, /url\(fonts\//);
+		assert.ok(prepared.indexOf("window.renderDemoMath") < prepared.indexOf("<script>renderDemoMath;</script>"));
+	});
+
 	it("injects the resize + error hooks before </body>", () => {
 		const srcDoc = buildDemoSrcDoc("<!doctype html><html><body><canvas id=\"c\"></canvas></body></html>");
 		assert.match(srcDoc, /demo-resize/);
@@ -269,25 +281,22 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 		assert.ok(!html.includes("Dispatched (job j1.)") || true, "ack text is not the display");
 	});
 
-	it("renders the dispatched pulse when the poll has not seen the job yet", () => {
+	it("waits for the jobs feed before showing worker activity", () => {
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[]}>
 				<JobCard part={ackPart as never} />
 			</JobsContext.Provider>,
 		);
-		assert.match(html, /Research agent/);
-		assert.match(html, /Dispatched…/);
+		assert.equal(html, "");
 	});
 
-	it("settles to a quiet finished one-liner when the worker is done", () => {
+	it("hides worker activity after success", () => {
 		const html = renderToStaticMarkup(
 			<JobsContext.Provider value={[mkJob("done", "delivered")]}>
 				<JobCard part={ackPart as never} />
 			</JobsContext.Provider>,
 		);
-		assert.match(html, /Research agent/);
-		assert.match(html, /finished/);
-		assert.ok(!html.includes("web_search"), "no stale activity line once settled");
+		assert.equal(html, "");
 	});
 
 	it("marks a failed job as failed", () => {
@@ -330,7 +339,7 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 		assert.match(html, /pdf_render/);
 	});
 
-	it("pdf dispatch settles to the finished one-liner", () => {
+	it("hides the finished PDF reader activity", () => {
 		const pdfJob: JobRecord = ({
 			id: "jp1",
 			kind: "pdf",
@@ -346,8 +355,7 @@ describe("dispatch card rendering (the tool-call ack box)", () => {
 				<PdfJobCard part={ackPart as never} />
 			</JobsContext.Provider>,
 		);
-		assert.match(html, /PDF reader/);
-		assert.match(html, /finished/);
+		assert.equal(html, "");
 	});
 });
 
@@ -511,6 +519,36 @@ describe("artifact chrome — scrollbar, invert toggles, downloads (release poli
 		assert.ok(!html.includes("hue-rotate"), "inversion OFF by default");
 	});
 
+	it("uses the ready job's saved brightness when its figure first appears", () => {
+		const result = { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"></svg>' };
+		const job: JobRecord = {
+			id: "job_figure", kind: "visual", chatId: "chat_1", toolCallId: "draw", status: "done",
+			result, figureInverted: true, activity: "finished", createdAt: "", updatedAt: "",
+		};
+		const [message] = projectNative([buildSubagentSteer(job, result)]);
+		const html = renderToStaticMarkup(
+			<JobsContext.Provider value={[job]}><SubagentSteerCard message={message!} /></JobsContext.Provider>,
+		);
+		assert.match(html, /data-testid="visual-card"/);
+		assert.match(html, /invert\(1\) hue-rotate\(180deg\)/);
+	});
+
+	it("renders an interactive demo with its saved brightness before teacher delivery", () => {
+		const result = { title: "Course map", html: "<button>Explore</button>", tested: true } as const;
+		const job: JobRecord = {
+			id: "job_demo", kind: "demo", chatId: "chat_1", toolCallId: "course-map", status: "done",
+			result, figureInverted: true, activity: "finished", createdAt: "", updatedAt: "",
+			delivery: { kind: "result", status: "pending" },
+		};
+		const [message] = projectNative([buildSubagentSteer(job, result)]);
+		const html = renderToStaticMarkup(
+			<JobsContext.Provider value={[job]}><SubagentSteerCard message={message!} /></JobsContext.Provider>,
+		);
+		assert.match(html, /data-testid="demo-iframe"/);
+		assert.match(html, /title="Course map"/);
+		assert.match(html, /invert\(1\) hue-rotate\(180deg\)/);
+	});
+
 	it("figure card: NO card chrome, image first, caption row BELOW (owner round, 2026-10-07)", () => {
 		const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="20"/></svg>';
 		const html = renderToStaticMarkup(<VisualOutputCard output={{ svg }} />);
@@ -621,23 +659,31 @@ describe("demo builder (fake model + fake headless)", () => {
 	it("iterates write → run → fix → run → clean → delivers with notes", async () => {
 		const headless = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
 		const activities: string[] = [];
+		let builderPrompt = "";
 		const model = scriptedModel([
 			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: BROKEN_HTML } }] },
 			{ toolCalls: [{ toolCallId: "r1", toolName: "run_demo", input: {} }] },
 			{ toolCalls: [{ toolCallId: "w2", toolName: "write_demo", input: { html: GOOD_HTML } }] },
 			{ toolCalls: [{ toolCallId: "r2", toolName: "run_demo", input: { probe: "typeof step === 'function'" } }] },
-			{ text: "Drag the damping slider to see the oscillation decay." },
+			{ text: "Higher damping shortens the oscillation." },
 		]);
 
 		const result = await runDemoBuilder(
 			{ title: "Damped oscillator", brief: "A mass on a spring with a damping slider." },
-			{ engine: model, headless, onActivity: (line) => activities.push(line) },
+			{ engine: { ...model, streamFn: (spec, context, options) => {
+				const content = context.messages.find(message => message.role === "system")?.content;
+				builderPrompt = typeof content === "string" ? content : content?.map(part => part.text).join("\n") ?? "";
+				return model.streamFn(spec, context, options);
+			} }, headless, onActivity: (line) => activities.push(line) },
 		);
 
+		assert.match(builderPrompt, /Keep only essential visible text/);
+		assert.match(builderPrompt, /Omit explanatory paragraphs, walkthroughs, control hints/);
+		assert.match(builderPrompt, /edge explanations\s+available on hover or keyboard focus/);
 		assert.equal(result.title, "Damped oscillator");
 		assert.equal(result.html, GOOD_HTML, "delivers the FIXED html");
 		assert.equal(result.tested, true);
-		assert.equal(result.notes, "Drag the damping slider to see the oscillation decay.");
+		assert.equal(result.notes, "Higher damping shortens the oscillation.");
 		assert.equal(headless.demoRuns.length, 2, "ran the broken demo, then the fixed one — no extra verification needed");
 		assert.ok(activities.some((a) => a.startsWith("run_demo: 1 console error")), `activity recorded per iteration: ${activities.join(" | ")}`);
 		assert.ok(activities.includes("run_demo: clean"), "clean run recorded in activity");
@@ -847,6 +893,172 @@ async function drainRunning(chatId: string): Promise<string> {
 
 
 describe("demo/visual job runners", () => {
+	it("builds visuals from selected tutor text and material without a teacher turn", async (t) => {
+		const { POST } = await import("../app/api/chats/[id]/selection-visual/route.ts");
+		const { jobRunner } = await import("../src/server/chat-handler.ts");
+		const { abortJob, listJobs } = await import("../src/server/jobs.ts");
+		const { DELETE } = await import("../app/api/chats/[id]/selection-visual/[jobId]/route.ts");
+		const { stackStore } = await import("../src/store/stacks.ts");
+		const { pendingQuestionOf } = await import("../src/core/native-messages.ts");
+		const chat = chatStore.createChat("Test: selected teaching passage");
+		createdChats.push(chat.id);
+		const source = { ...fauxAssistantMessage("The derivative is the slope of the tangent line."), id: "saved-passage" };
+		const prediction = {
+			...fauxAssistantMessage([fauxToolCall("quiz", {
+				type: "predict", question: "What does the derivative measure?",
+				options: [{ label: "Slope", value: "slope" }, { label: "Area", value: "area" }],
+				correctAnswer: "slope", explanation: "It gives the slope of the tangent line.",
+			}, { id: "pending-prediction" })], { stopReason: "toolUse" }),
+			id: "saved-prediction",
+		};
+		chatStore.saveMessages(chat.id, [source, prediction]);
+		assert.equal(pendingQuestionOf(chatStore.getChat(chat.id)!.messages)?.toolCallId, "pending-prediction");
+		const request = (body: unknown) => POST(new Request("http://test/api", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ id: chat.id }) });
+		const text = "slope of the tangent line";
+		const { runner, steers } = testRunner();
+		const runs = new Map<string, Promise<void>>();
+		const originalRun = jobRunner.runJob;
+		jobRunner.runJob = (id, input) => {
+			const run = runner.runJob(id, input);
+			runs.set(id, run);
+			return run;
+		};
+		headlessOverride.current = fakeHeadless();
+		demoModelOverride.current = scriptedModel([
+			{ toolCalls: [{ toolCallId: "write", toolName: "write_demo", input: { html: GOOD_HTML } }] },
+			{ toolCalls: [{ toolCallId: "test", toolName: "run_demo", input: {} }] },
+			{ text: "Verified the interactive tangent." },
+		]);
+		visualModelOverride.current = scriptedModel([
+			{ toolCalls: [{ toolCallId: "write", toolName: "write_svg", input: { svg: SVG_1 } }] },
+			{ toolCalls: [{ toolCallId: "test", toolName: "render_svg", input: {} }] },
+			{ text: "Verified the tangent figure." },
+		]);
+		try {
+			const invalid = await request({ kind: "visual", messageId: "different-session-source", text, requestId: crypto.randomUUID() });
+			assert.equal(invalid.status, 409);
+			assert.equal(runs.size, 0);
+			for (const kind of ["visual", "demo"] as const) {
+				const body = { kind, messageId: source.id, text, requestId: crypto.randomUUID() };
+				const response = await request(body);
+				assert.equal(response.status, 202);
+				const { jobId } = await response.json();
+				createdJobs.push(jobId);
+				assert.deepEqual(await (await request(body)).json(), { jobId }, "replaying the same click reuses its job");
+				await runs.get(jobId);
+				const job = jobStore.getJob(jobId)!;
+				assert.equal(job.kind, kind);
+				assert.equal(job.selectionSourceMessageId, source.id);
+				assert.match((job.input as { brief: string }).brief, /slope of the tangent line/);
+				assert.equal(job.status, "done");
+				assert.equal(job.delivery, undefined);
+				assert.equal((job.result as { svg?: string; html?: string })[kind === "visual" ? "svg" : "html"], kind === "visual" ? SVG_1 : GOOD_HTML);
+			}
+			assert.equal(runs.size, 2);
+			const material = { id: "calculus", title: "Calculus notes", kind: "file", format: "text" as const };
+			stackStore.create(chat.id, [{ source: material, bytes: new TextEncoder().encode(text) }]);
+			const selection = { text, start: 22, end: 47, prefix: "The derivative is the ", suffix: "." };
+			const readerBody = { kind: "demo", sourceId: material.id, text, requestId: crypto.randomUUID(), instructions: "Add a slider to move the tangent point.",
+				anchor: { format: "text", block: 0, selector: selection } };
+			assert.equal((await request({ ...readerBody, sourceId: "unrelated" })).status, 409);
+			assert.equal((await request({ ...readerBody, kind: "visual" })).status, 400);
+			assert.equal((await request({ ...readerBody, anchor: { format: "pdf", page: 7, block: 1 } })).status, 400);
+			assert.equal((await request({ ...readerBody, anchor: { ...readerBody.anchor, selector: { ...selection, text: "Other text" } } })).status, 400);
+			assert.equal((await request({ ...readerBody, instructions: "x".repeat(4001) })).status, 400);
+			demoModelOverride.current = scriptedModel([
+				{ toolCalls: [{ toolCallId: "write", toolName: "write_demo", input: { html: GOOD_HTML } }] },
+				{ toolCalls: [{ toolCallId: "test", toolName: "run_demo", input: {} }] },
+				{ text: "Verified the interactive tangent." },
+			]);
+			const createJob = jobStore.createJob;
+			const legacyStore = t.mock.method(jobStore, "createJob", (input: Parameters<typeof createJob>[0]) =>
+				createJob({ ...input, materialDemoAnchor: undefined }));
+			const readerResponse = await request(readerBody);
+			legacyStore.mock.restore();
+			assert.equal(readerResponse.status, 202);
+			const { jobId: readerJobId } = await readerResponse.json();
+			createdJobs.push(readerJobId);
+			assert.deepEqual(await (await request(readerBody)).json(), { jobId: readerJobId });
+			assert.equal((await request({ ...readerBody, anchor: { ...readerBody.anchor, block: 20 } })).status, 409);
+			assert.equal((await request({ kind: "demo", messageId: source.id, text, requestId: readerBody.requestId })).status, 409);
+			await runs.get(readerJobId);
+			const readerJob = jobStore.getJob(readerJobId)!;
+			assert.equal(readerJob.selectionSourceMaterialId, material.id);
+			assert.deepEqual(readerJob.materialDemoAnchor, { ...readerBody.anchor, quote: text });
+			assert.equal(readerJob.status, "done");
+			assert.equal(readerJob.delivery, undefined);
+			assert.match((readerJob.input as { brief: string }).brief, /Selected material text: "slope of the tangent line"/);
+			assert.equal((readerJob.input as { instructions: string }).instructions, readerBody.instructions);
+			assert.doesNotMatch((readerJob.input as { brief: string }).brief, /The derivative is the /);
+			assert.equal((readerJob.result as { html: string }).html, GOOD_HTML);
+			const instructions = "Keep the slider and use a blue tangent line.";
+			const revisionBody = { kind: "demo", sourceId: material.id, text, requestId: crypto.randomUUID(), revisionOf: readerJobId, instructions };
+			assert.equal((await request({ ...revisionBody, instructions: "  " })).status, 400);
+			assert.equal((await request({ ...revisionBody, text: "Another selection" })).status, 404);
+			const revisedHtml = GOOD_HTML.replace('id="c"', 'id="c" style="color: blue"');
+			const revisionModel = createFauxCore({ tokenSize: { min: 64, max: 64 } });
+			let sentPrompt = "";
+			revisionModel.setResponses([
+				(context) => {
+					const prompt = context.messages.find(message => message.role === "user");
+					if (typeof prompt?.content === "string") sentPrompt = prompt.content;
+					return fauxAssistantMessage([fauxToolCall("write_demo", { html: revisedHtml }, { id: "write" })], { stopReason: "toolUse" });
+				},
+				fauxAssistantMessage([fauxToolCall("run_demo", {}, { id: "test" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage("Verified the revised tangent."),
+			]);
+			demoModelOverride.current = { model: revisionModel.getModel(), streamFn: revisionModel.streamSimple };
+			const revisionResponse = await request(revisionBody);
+			assert.equal(revisionResponse.status, 202);
+			const { jobId: revisionId } = await revisionResponse.json();
+			createdJobs.push(revisionId);
+			assert.notEqual(revisionId, readerJobId);
+			assert.deepEqual(await (await request(revisionBody)).json(), { jobId: revisionId });
+			assert.equal((await request({ ...revisionBody, instructions: "Use a green tangent line." })).status, 409);
+			await runs.get(revisionId);
+			assert.ok(sentPrompt.includes(JSON.stringify(GOOD_HTML)), "The builder receives the prior version's HTML");
+			assert.ok(sentPrompt.includes(instructions));
+			const revision = jobStore.getJob(revisionId)!;
+			assert.equal(revision.status, "done");
+			assert.deepEqual(revision.materialDemoAnchor, readerJob.materialDemoAnchor);
+			assert.equal((revision.input as { instructions: string }).instructions, instructions);
+			assert.equal((revision.result as { html: string }).html, revisedHtml);
+			assert.equal((jobStore.getJob(readerJobId)?.result as { html: string }).html, GOOD_HTML);
+			const stoppedReader = jobStore.createJob({ kind: "demo", chatId: chat.id, toolCallId: "reader-stopped", selectionSourceMaterialId: material.id });
+			createdJobs.push(stoppedReader.id);
+			assert.deepEqual(abortJob(stoppedReader.id), { ok: true });
+			assert.equal(jobStore.getJob(stoppedReader.id)?.delivery, undefined);
+			const stopped = jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "stopped", selectionSourceMessageId: source.id });
+			createdJobs.push(stopped.id);
+			assert.deepEqual(abortJob(stopped.id), { ok: true });
+			assert.equal(jobStore.getJob(stopped.id)?.delivery, undefined);
+			const remove = (id: string, jobId: string) => DELETE(new Request("http://test/api", { method: "DELETE" }), {
+				params: Promise.resolve({ id, jobId }),
+			});
+			assert.equal((await remove("another-chat", readerJobId)).status, 404);
+			assert.equal((await remove(chat.id, stopped.id)).status, 404);
+			assert.equal((await remove(chat.id, readerJobId)).status, 204);
+			assert.equal((await remove(chat.id, readerJobId)).status, 204);
+			assert.equal(jobStore.getJob(readerJobId)?.result, undefined);
+			assert.deepEqual(jobStore.getJob(readerJobId)?.usage, readerJob.usage);
+			assert.ok(!listJobs(chat.id).some(job => job.id === readerJobId));
+			assert.equal((await request(readerBody)).status, 410);
+			const runningReader = jobStore.createJob({ kind: "demo", chatId: chat.id, toolCallId: "reader-removal", selectionSourceMaterialId: material.id });
+			createdJobs.push(runningReader.id);
+			assert.equal((await remove(chat.id, runningReader.id)).status, 204);
+			assert.equal(jobStore.getJob(runningReader.id)?.activity, "aborted");
+			assert.equal(jobStore.getJob(runningReader.id)?.delivery, undefined);
+			assert.deepEqual(steers, []);
+			assert.deepEqual(chatStore.getChat(chat.id)?.messages, [source, prediction]);
+		} finally {
+			stackStore.delete(chat.id);
+			jobRunner.runJob = originalRun;
+			headlessOverride.current = undefined;
+			demoModelOverride.current = undefined;
+			visualModelOverride.current = undefined;
+		}
+	});
+
 	it("runJob completes a demo: result on the job, steer via deliver, ack stays on the part", async () => {
 		const chat = chatStore.createChat("Test: demo runner");
 		createdChats.push(chat.id);
@@ -966,17 +1178,19 @@ describe("demo/visual job runners", () => {
 		assert.match(result.notes ?? "", /^FAILED:/);
 	});
 
-	it("dispatch through a teacher turn: the call acks mid-turn and the runner completes in the background", async () => {
+	it("demo dispatch pauses the teacher and rejects a question in the same batch", async () => {
 		const chat = chatStore.createChat("Test: demo spawn dispatch");
 		createdChats.push(chat.id);
 		// BYOK turn gate (owner, 2026-09-22): the scripted chat needs a
 		// conversation model — the per-chat pin, exactly like the setup flow.
 		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 
-		// A teacher that calls demo on turn 1, then continues in the SAME turn.
 		const teacher = scriptedModel([
-			{ toolCalls: [{ toolCallId: "call-d2", toolName: "demo", input: DEMO_INPUT }] },
-			{ text: "Here it is." },
+			{ toolCalls: [
+				{ toolCallId: "premature-question", toolName: "ask_user_question", input: { question: "What happens when you raise the rate?" } },
+				{ toolCallId: "call-d2", toolName: "demo", input: DEMO_INPUT },
+			] },
+			{ text: "This explanation should wait for delivery." },
 		]);
 
 		// The overrides must be live BEFORE the request — dispatch fires the
@@ -1029,11 +1243,16 @@ describe("demo/visual job runners", () => {
 			const done = jobStore.getJob(job!.id)!;
 			assert.equal(done.status, "done");
 
-			const saved = projectNative(chatStore.getChat(chat.id)!.messages);
+			const transcript = chatStore.getChat(chat.id)!.messages;
+			const question = transcript.find(message => message.role === "toolResult" && message.toolCallId === "premature-question");
+			assert.ok(question?.role === "toolResult" && question.isError);
+			assert.match(JSON.stringify(question.content), /demo for this step must arrive/);
+			assert.doesNotMatch(JSON.stringify(transcript), /This explanation should wait/);
+			const saved = projectNative(transcript);
 			const part = saved[1]!.parts.find((p) => p.type === "tool-demo");
 			assert.ok(part && part.type === "tool-demo", "demo tool part persisted");
 			assert.equal(part.state, "output-available", "the part resolved with the ack at dispatch time");
-			assert.match(String((part as { output?: unknown }).output), /fire-and-forget/);
+			assert.match(String((part as { output?: unknown }).output), /Pause this teaching step here/);
 
 			assert.equal(steers.length, 1, "one job, one steer");
 			assert.equal((steers[0]!.details as { jobId: string }).jobId, job!.id);
@@ -1064,6 +1283,12 @@ describe("tool + renderer registry wiring", () => {
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf", question: "q" }), true);
 		assert.equal(Value.Check(pdfInputSchema, { question: "q" }), false, "pdf requires a path");
 		assert.equal(Value.Check(pdfInputSchema, { path: "/tmp/doc.pdf" }), false, "pdf requires a question");
+	});
+
+	it("routes new visuals to demos and requires a source for annotation", async () => {
+		const tools = jobTools({ chatId: "chat_registry", jobStore, spawn: () => assert.fail("A source-free annotation must not dispatch") });
+		await assert.rejects(tools.visual!.execute("no-source", { brief: "Draw an oscillator" }), /Use demo for a new lesson visual/);
+		assert.equal(jobStore.findJobByToolCallId("chat_registry", "no-source"), null);
 	});
 
 	it("the artifact renderer registry maps demo/visual to the W6 cards", () => {

@@ -8,13 +8,15 @@
  * <SessionRow> pins every visible state. Same tsx classic-JSX shim as
  * render-cards.test.tsx.
  */
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { SessionRow, SidebarProvider, timeAgo, useSidebar } from "../components/sidebar.tsx";
+import { kbdEventForAction } from "../src/core/keyboard.ts";
 import type { ChatListItem } from "../src/core/index.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
@@ -38,6 +40,53 @@ function render(chat: ChatListItem, active = false) {
 	return renderToStaticMarkup(<SessionRow chat={chat} active={active} onOpen={() => {}} />);
 }
 
+it("reopens the auto-hidden sidebar at high zoom even when the window cannot grow", async () => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const container = dom.document.querySelector("#root")!;
+	const stored = new Map<string, string>();
+	let expansions = 0;
+	const globals = {
+		window: dom.window, document: dom.document, innerWidth: 960, IS_REACT_ACT_ENVIRONMENT: true,
+		lh: { platform: "darwin", expandWindow: () => { expansions++; } },
+		localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); } },
+	};
+	const saved = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+	Object.assign(globalThis, globals);
+	const { createRoot } = await import("react-dom/client");
+	const root = createRoot(container);
+	function SidebarState() { return useSidebar().open ? "open" : "closed"; }
+	const viewport = async (width: number) => {
+		Object.assign(globalThis, { innerWidth: width });
+		await act(async () => { window.dispatchEvent(new window.Event("resize")); });
+	};
+	const shortcut = () => act(async () => { window.dispatchEvent(new window.Event(kbdEventForAction("toggle-sidebar"))); });
+	try {
+		await act(async () => { root.render(<SidebarProvider><SidebarState /></SidebarProvider>); });
+		assert.equal(container.textContent, "open");
+		await viewport(768);
+		assert.equal(container.textContent, "closed");
+		await shortcut();
+		assert.equal(container.textContent, "open");
+		assert.equal(expansions, 1);
+		assert.equal(stored.get("lh:sidebar-open"), "1");
+		await shortcut();
+		assert.equal(container.textContent, "closed");
+		await viewport(960);
+		assert.equal(container.textContent, "closed", "an explicit close persists");
+		await shortcut();
+		await viewport(768);
+		assert.equal(container.textContent, "closed");
+		await viewport(960);
+		assert.equal(container.textContent, "open", "the narrow-window auto-restore still works");
+	} finally {
+		await act(async () => { root.unmount(); });
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
 describe("SessionRow", () => {
 	it("no phase strips, no phase colors — the retired decoration", () => {
 		const html = render(item({ phase: "teach" }));
@@ -46,8 +95,8 @@ describe("SessionRow", () => {
 		assert.ok(!html.includes("border-phase-"), "phase rings are retired app-wide");
 	});
 
-	it("compact rows use monospace, hide metadata and preserve the practice icon and spinner", () => {
-		const chat = item({ kind: "practice", pendingQuestion: true, busy: true });
+	it("compact rows use monospace, hide metadata and preserve the spinner", () => {
+		const chat = item({ pendingQuestion: true, busy: true });
 		const html = renderToStaticMarkup(<SessionRow chat={chat} active={false} compact onOpen={() => {}} />);
 		assert.match(html, /\bh-8\b/);
 		assert.match(html, /\bfont-ui\b[^>]*>Test session/);
@@ -55,7 +104,6 @@ describe("SessionRow", () => {
 		assert.doesNotMatch(html, /transition-colors|duration-\d/);
 		assert.doesNotMatch(html, /Waiting for input|2026-01-02|session-dot/);
 		assert.match(html, /braille-spinner/);
-		assert.match(html, /aria-label="Practice session"/);
 	});
 
 	it("idle session: NO indicator — absence is the state", () => {
@@ -112,8 +160,8 @@ describe("SessionRow", () => {
 		assert.match(idle, /\d{4}-\d{2}-\d{2}/, "idle shows the ISO date");
 	});
 
-	it("pending questions use the same wording for teach and practice with recent and old dates", () => {
-		for (const kind of ["teach", "practice"] as const) {
+	it("pending questions use the same wording with recent and old dates", () => {
+		for (const kind of ["teach"] as const) {
 			for (const updatedAt of [new Date().toISOString(), "2025-06-02T12:00:00.000Z"]) {
 				const html = render(item({ kind, pendingQuestion: true, updatedAt }));
 				assert.ok(html.includes(`Waiting for input · ${timeAgo(updatedAt)}`));
@@ -150,30 +198,5 @@ describe("timeAgo", () => {
 
 	it("negative drift (clock skew) reads as just now, never a future date", () => {
 		assert.equal(timeAgo("2026-01-02T12:01:00.000Z", now), "just now");
-	});
-});
-
-describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
-	it("a practice row carries the dumbbell badge and the unified Working meta while busy (owner, 2026-10-10)", () => {
-		const html = render(item({ kind: "practice", busy: true }));
-		assert.match(html, /Working…/);
-		assert.doesNotMatch(html, /Practicing…/);
-		assert.match(html, /aria-label="Practice session"/);
-	});
-
-	it("a teaching row carries neither", () => {
-		const html = render(item({}));
-		assert.doesNotMatch(html, /Practice session/);
-		assert.doesNotMatch(html, /Practicing…/);
-	});
-
-	it("busy teaching rows say the same unified Working", () => {
-		const html = render(item({ busy: true }));
-		assert.match(html, /Working…/);
-	});
-
-	it("a practice row with a posed problem says the problem is waiting", () => {
-		const html = render(item({ kind: "practice", pendingProblem: true }));
-		assert.match(html, /Problem waiting ·/);
 	});
 });

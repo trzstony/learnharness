@@ -7,7 +7,8 @@ import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
-import type { ArtifactPartProps, DemoResult } from "@/src/core";
+import { JobsContext } from "@/components/jobs-context";
+import { usesDemoMath, withDemoMath, type ArtifactPartProps, type DemoResult } from "@/src/core";
 
 /**
  * Demo artifact card (W6): while the part is input-available, a job activity
@@ -80,9 +81,8 @@ export function reduceDemoBridgeState(state: DemoBridgeState, data: unknown): De
 
 // ─── the demo card ──────────────────────────────────────────────────────────
 
-/** The demo tool-call box: the part's output is the dispatch ack — the box
- * is the DispatchCard (live status via the chat view's jobs feed). The demo
- * itself renders from the steer message via DemoOutputCard. */
+/** The tool part carries the dispatch status. The finished demo renders
+ * in the transcript from the ready job or its delivered marker. */
 export function DemoCard({ part }: ArtifactPartProps) {
 	if (part.state !== "output-available") return null;
 	return <DispatchCard toolCallId={part.toolCallId} kind="demo" />;
@@ -137,6 +137,19 @@ function DemoFrame({
 	initialInverted?: boolean;
 }) {
 	const actions = useContext(ChatActionsContext);
+	const jobs = useContext(JobsContext);
+	const needsMath = usesDemoMath(html);
+	const [mathRuntime, setMathRuntime] = useState<string>();
+	const [mathError, setMathError] = useState(false);
+	const [mathAttempt, retryMath] = useState(0);
+	useEffect(() => {
+		if (!needsMath) return;
+		let active = true;
+		void loadMathRuntime().then(runtime => { if (active) setMathRuntime(runtime); })
+			.catch(() => { if (active) setMathError(true); });
+		return () => { active = false; };
+	}, [needsMath, mathAttempt]);
+	const demoJob = jobs.find(job => job.kind === "demo" && messageId === `steer_${job.id}`);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
 	const [state, setState] = useState<DemoBridgeState>(INITIAL_DEMO_BRIDGE_STATE);
 	// Brightness inversion (owner, 2026-10-07): the switch state PERSISTS on
@@ -146,9 +159,10 @@ function DemoFrame({
 	// element, which carries the card's white backing, so one filter flips
 	// page + content together while hue-rotate(180deg) undoes invert's hue
 	// flip.
-	const [inverted, setInverted] = useState(initialInverted);
+	const [brightnessOverride, setBrightnessOverride] = useState<boolean>();
+	const inverted = brightnessOverride ?? demoJob?.figureInverted ?? initialInverted;
 	const toggleInverted = (next: boolean) => {
-		setInverted(next);
+		setBrightnessOverride(next);
 		if (!actions?.chatId || !messageId) return;
 		void fetch(`/api/chats/${actions.chatId}/artifact-ui`, {
 			method: "POST",
@@ -156,7 +170,8 @@ function DemoFrame({
 			body: JSON.stringify({ input: { messageId, inverted: next } }),
 		}).catch(() => {});
 	};
-	const srcDoc = useMemo(() => buildDemoSrcDoc(html), [html]);
+	const documentHtml = useMemo(() => needsMath ? mathRuntime && withDemoMath(html, mathRuntime) : html, [html, mathRuntime, needsMath]);
+	const srcDoc = useMemo(() => documentHtml && buildDemoSrcDoc(documentHtml), [documentHtml]);
 
 	useEffect(() => {
 		const onMessage = (event: MessageEvent) => {
@@ -193,7 +208,8 @@ function DemoFrame({
 						type="button"
 						aria-label="Download demo as HTML"
 						title="Download as HTML"
-						onClick={() => downloadFile(`${slugFilename(title)}.html`, html, "text/html")}
+						disabled={!documentHtml}
+						onClick={() => { if (documentHtml) downloadFile(slugFilename(title) + ".html", documentHtml, "text/html"); }}
 						data-testid="demo-download"
 						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
@@ -208,7 +224,11 @@ function DemoFrame({
 					onSend={actions ? () => actions.sendText(`The demo "${title}" threw an error: ${state.error}`) : undefined}
 				/>
 			)}
-			<iframe
+			{!srcDoc ? mathError
+				? <div className="mt-2 flex items-center gap-2 text-sm"><span role="alert">Could not load demo formulas.</span>
+					<button type="button" className="underline" onClick={() => { setMathError(false); retryMath(n => n + 1); }}>Retry</button></div>
+				: <p role="status" className="mt-2 text-sm text-muted-foreground">Loading formulas…</p>
+				: <iframe
 				ref={iframeRef}
 				title={title}
 				// allow-scripts ONLY — no allow-same-origin: the demo can run code
@@ -231,9 +251,17 @@ function DemoFrame({
 					filter: inverted ? "invert(1) hue-rotate(180deg)" : undefined,
 				}}
 				data-testid="demo-iframe"
-			/>
+			/>}
 		</div>
 	);
+}
+
+let mathRequest: Promise<string> | undefined;
+function loadMathRuntime() {
+	return mathRequest ??= fetch("/demo-math").then(response => {
+		if (!response.ok) throw new Error("Could not load demo formulas.");
+		return response.text();
+	}).catch(error => { mathRequest = undefined; throw error; });
 }
 
 export function DemoErrorChip({

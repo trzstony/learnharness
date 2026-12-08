@@ -85,17 +85,17 @@ describe("default plugin worker transcript presentation", () => {
 		input: result.input, result: { content: [{ type: "text" as const, text: "Accepted; keep teaching" }], details: { jobId: job.id, dispatched: true }, isError: false },
 	};
 
-	it("uses native dispatch from ACK details before the job feed arrives", () => {
+	it("keeps native ACK details hidden before the job feed arrives", () => {
 		const html = renderToStaticMarkup(<ToolPartRenderer part={ack} />);
-		assert.match(html, /dispatch-card/); assert.match(html, /Plugin worker/); assert.match(html, /Dispatched/);
-		assert.doesNotMatch(html, /tool-call-card|Accepted; keep teaching|Task details/);
+		assert.equal(html, "");
 	});
 
-	it("matches plugin jobs by original toolCallId and reuses active/settled dispatch", () => {
+	it("matches plugin jobs by tool call and shows activity or failure", () => {
 		for (const status of ["running", "done", "error"] as const) {
 			const html = renderToStaticMarkup(<JobsContext.Provider value={[{ ...job, status, activity: "Checking sources" }]}><ToolPartRenderer part={{ ...ack, result: undefined }} /></JobsContext.Provider>);
+			if (status === "done") { assert.equal(html, ""); continue; }
 			assert.match(html, /Source checker/); assert.doesNotMatch(html, /tool-call-card/);
-			assert.match(html, status === "running" ? /Checking sources/ : status === "done" ? /finished/ : /failed/);
+			assert.match(html, status === "running" ? /Checking sources/ : /failed/);
 		}
 		const unrelated = renderToStaticMarkup(<JobsContext.Provider value={[{ ...job, toolCallId: "another-call" }]}><ToolPartRenderer part={{ ...ack, result: undefined }} /></JobsContext.Provider>);
 		assert.match(unrelated, /tool-call-card/); assert.doesNotMatch(unrelated, /dispatch-card/);
@@ -148,14 +148,13 @@ describe("plugin background job labels", () => {
 	});
 
 	it("extends the dispatch label map without assuming a built-in worker shape", () => {
-		const pending = renderToStaticMarkup(<DispatchCard kind="plugin" toolCallId="original-call" />);
-		assert.match(pending, /Plugin worker/); assert.match(pending, /Dispatched/);
+		const generic = renderToStaticMarkup(<JobsContext.Provider value={[{ ...job, plugin: undefined }]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
+		assert.match(generic, /Plugin worker/);
 		const active = renderToStaticMarkup(<JobsContext.Provider value={[job]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
 		assert.match(active, /Source checker/);
 		for (const status of ["pending", "delivered"] as const) {
 			const done = renderToStaticMarkup(<JobsContext.Provider value={[{ ...job, status: "done", result, delivery: { kind: "result", status } }]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
-			assert.match(done, /Source checker/); assert.match(done, /finished/);
-			assert.doesNotMatch(done, /delivered|dispatch-card/);
+			assert.equal(done, "");
 		}
 	});
 });

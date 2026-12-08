@@ -25,12 +25,8 @@ it("text-mode questions have no artificial option rows", () => {
   const reference = referenceFor(input({ question: { ...question, mode: "text", kind: "explain" } }))!;
   assert.equal(reference.options.length, 0); assert.equal(reference.extra, undefined);
 });
-it("native practice uses the supplied statement, not model solution or draft", () => {
-  const reference = referenceFor({ type: "thinking", problem: { statement: "Solve $x$", modelSolution: "secret" }, draft: { thinking: "unsent" } } as unknown as PluginSessionViewInput)!;
-  assert.equal(reference.question, "Solve $x$"); assert.equal(JSON.stringify(reference).includes("secret"), false);
-});
-it("ordinary, custom question/problem and unavailable inputs start blank", () => {
-  for (const type of ["text", "plugin-question-answer", "plugin-problem-submission", "unavailable"]) {
+it("ordinary, custom question and unavailable inputs start blank", () => {
+  for (const type of ["text", "plugin-question-answer", "unavailable"]) {
     assert.equal(referenceFor({ type, input: { payload: { secret: true } } } as unknown as PluginSessionViewInput), undefined);
   }
 });

@@ -7,6 +7,14 @@
 export * from "./chat-handler.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
+export { activateTeachingStack, deleteStackNode, retryStackWork, stackSupplementResponse, syncStackWork } from "./stacks.ts";
+export { supplementConnectionResponse } from "./supplement-connections.ts";
+export { parentConnectionResponse } from "./stack-connections.ts";
+export { saveStackAnnotation, uploadStackNoteImage, stackNoteImage } from "./stack-notes.ts";
+export { readOpeningStackFiles } from "./stack-attachments.ts";
+export { materialReaderResponse, pdfReaderAssetResponse } from "./material-reader.ts";
+export { demoMathRuntime } from "../agent/subagents/demo-math.ts";
+export { fileResponse } from "./file-response.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
@@ -59,7 +67,6 @@ export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web
 export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport } from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
-export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
 // The custom endpoint module (registers into piModels() + probes for models).

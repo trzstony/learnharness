@@ -6,6 +6,7 @@
  * file (and the adapter implementations in src/store/).
  */
 
+import { stackStore } from "../store/stacks.ts";
 import { chatStore } from "../store/chats.ts";
 import { graphStore } from "../store/graph.ts";
 import { sourceOrganizationStore } from "../store/source-organization.ts";
@@ -19,6 +20,7 @@ import { configureWorkerRequestAdmission } from "../agent/worker-request-admissi
 /** The wired adapters. Satisfies core/graph.ts's GraphDeps structurally. */
 export const stores = {
 	chatStore,
+	stackStore,
 	graphStore,
 	sourceOrganizationStore,
 	jobStore,

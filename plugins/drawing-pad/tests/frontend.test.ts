@@ -76,11 +76,11 @@ it("Draw declares the approved session shortcut and keyboard invocation toggles 
   const f = fixture(), off = await activate(f.ctx);
   try {
     const draw = f.actions.get("draw")!, undo = f.actions.get("undo")!, toggle = f.actions.get("toggle-pen-eraser")!;
-    assert.deepEqual(draw.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+d" });
-    assert.deepEqual(undo.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+z" });
-    assert.deepEqual(toggle.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+e" });
+    assert.deepEqual(draw.shortcut, { scope: { sessions: ["teaching"] }, defaultBinding: "mod+shift+d" });
+    assert.deepEqual(undo.shortcut, { scope: { sessions: ["teaching"] }, defaultBinding: "mod+z" });
+    assert.deepEqual(toggle.shortcut, { scope: { sessions: ["teaching"] }, defaultBinding: "mod+shift+e" });
     const hand = f.actions.get("hand")!;
-    assert.deepEqual(hand.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+h" });
+    assert.deepEqual(hand.shortcut, { scope: { sessions: ["teaching"] }, defaultBinding: "mod+shift+h" });
     const context = { placement: "keyboard", surface: "session", sessionId: "a", kind: "teaching", surfaceTarget: {},
       view: { messages: [], input: { type: "unavailable" } } } as unknown as PluginActionContext;
     const disabled = undo.disabled as (context: PluginActionContext) => boolean;
@@ -177,24 +177,5 @@ it("teaching: only the first stroke, and Undo back to empty, refresh the host; l
     assert.equal(f.pairs(), 0, "pan x50 and tool switches");
     for (let i = 0; i < 19; i++) f.sheets.undo(f.state); assert.equal(f.pairs(), 0);
     f.sheets.undo(f.state); assert.equal(f.pairs(), 1, "undo back to empty"); assert.equal(f.actions.get("draw")!.name, "Draw");
-  } finally { f.off(); }
-});
-it("practice: sending, the next stroke, and Undo back to the sent drawing each refresh the host once", async () => {
-  const f = await refreshFixture("practice");
-  try {
-    f.draw(0); f.reset();
-    await f.send(); assert.equal(f.sheets.pending(f.state), false); assert.equal(f.pairs(), 1, "send accepted");
-    f.reset(); f.draw(40); assert.equal(f.sheets.pending(f.state), true); assert.equal(f.pairs(), 1, "next stroke");
-    f.reset(); f.sheets.undo(f.state); assert.equal(f.sheets.pending(f.state), false); assert.equal(f.pairs(), 1, "undo back to the sent drawing");
-  } finally { f.off(); }
-});
-it("practice: a silently backfilled pose reaches the host with the next stroke", async () => {
-  const f = await refreshFixture("practice");
-  try {
-    f.setPoses(["pose2"]); await f.event("turn-settled"); assert.equal(f.state.draft, undefined, "an accepted new problem resets the sheet");
-    f.create(); f.draw(0);
-    f.reset(); f.draw(20); assert.equal(f.pairs(), 0);
-    f.setPoses(["pose1", "pose2"]); await f.event("turn-settled"); assert.equal(f.state.seenPoses.size, 2); assert.equal(f.pairs(), 0, "backfill alone publishes nothing");
-    f.draw(40); assert.equal(f.pairs(), 1, "the next stroke carries the new pose to the host");
   } finally { f.off(); }
 });

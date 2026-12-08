@@ -16,7 +16,8 @@ import type { ChatStore } from "../core/ports.ts";
 import type { ChatRecord, ChatSettings, ChatSummary, ExtractionRunUsage, ImageSnapshot, PlanTree, SideChatThread, TurnUsage } from "../core/contracts.ts";
 import { CURRENT_CHAT_VERSION } from "../core/contracts.ts";
 import type { LhMessage } from "../core/native-messages.ts";
-import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
+import { activeProblemOf, danglingQuestionOf, isSideQuestionMarker } from "../core/native-messages.ts";
+import { hasTeachingStack, type StackMode } from "../core/stacks.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 
@@ -34,7 +35,7 @@ function chatFile(id: string): string {
  *  phase, busy, pendingQuestion) is already announced by turn-started /
  *  turn-settled, which the sidebar refetches on. Silence here is law,
  *  not oversight. */
-function createChat(title: string, kind?: "practice"): ChatRecord {
+function createChat(title: string, kind?: "practice", stack?: true | StackMode, pendingPlanTitle?: true): ChatRecord {
 	const now = new Date().toISOString();
 	const record: ChatRecord = {
 		id: `chat_${Date.now().toString(36)}_${crypto.randomUUID().slice(0, 8)}`,
@@ -42,6 +43,8 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 		createdAt: now,
 		updatedAt: now,
 		messages: [],
+		...(stack === true ? { stack } : stack ? { stackMode: stack } : {}),
+		...(pendingPlanTitle ? { pendingPlanTitle } : {}),
 		// Practice sessions carry the marker; teach stays ABSENT (absence
 		// reads as teach — pre-practice records never migrate).
 		...(kind === "practice" ? { kind: "practice" as const } : {}),
@@ -50,6 +53,10 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 	writeChat(record);
 	emit("chats-changed", {});
 	return { ...record, version: CURRENT_CHAT_VERSION }; // the in-memory twin of what landed on disk
+}
+
+function createStackChat(): ChatRecord {
+	return createChat("", undefined, true, true);
 }
 
 /** THE WRITE CHOKE POINT (schema-versioning wave, owner 2026-10-10): every
@@ -86,12 +93,13 @@ function listChats(): ChatSummary[] {
 			.filter((f) => f.endsWith(".json"))
 			.map((f) => getChat(f.slice(0, -5)))
 			.filter((r): r is ChatRecord => r !== null)
-			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary }) => {
+			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, pendingPlanTitle: _pendingPlanTitle, stack, stackMode, ...summary }) => {
 				// Per-record isolation (Wave B): a record whose messages fail the
 				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
 				// zero-back-compat wipe makes these "corrupt") must not blank the
 				// whole sidebar — same isolation getChat's per-file catch gives.
 				try {
+					const pending = danglingQuestionOf(messages);
 					return {
 						// turns and extractions stay out of the list payload (list =
 						// summaries; usage aggregates ride the full record, the picker
@@ -107,8 +115,8 @@ function listChats(): ChatSummary[] {
 						// the NATIVE record (core/phases.ts phaseAt3Lh +
 						// native-messages.ts danglingQuestionOf). Liveness (busy) is
 						// NOT record-derived — the API route merges it (ChatListItem).
-						phase: phaseAt3Lh(messages),
-						pendingQuestion: danglingQuestionOf(messages) !== null,
+						phase: phaseAt3Lh(messages, undefined, hasTeachingStack({ stack, stackMode })),
+						pendingQuestion: !!pending && pending.tool !== "propose_sources",
 						// Practice: a posed problem with no conclude (the sidebar's
 						// "Problem waiting"); false on teaching sessions, which
 						// have no problem tool.
@@ -151,6 +159,13 @@ function saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot)
 		mimeType: image.mimeType, data: image.data, width: image.width, height: image.height,
 	} };
 	writeChat(record);
+}
+
+/** Persist the layout upgrade and any closed diagnostic calls together. */
+export function saveTeachingStack({ stackMode: _legacyMode, ...record }: ChatRecord): ChatRecord {
+	const upgraded = { ...record, stack: true as const };
+	writeChat(upgraded);
+	return upgraded;
 }
 
 /** Append one usage entry to the record's turn log — idempotent per
@@ -197,9 +212,19 @@ function saveSettings(id: string, settings: ChatSettings): void {
 function renameChat(id: string, title: string): ChatRecord {
 	const record = getChat(id);
 	if (!record) throw new Error(`Chat not found: ${id}`);
-	record.title = title.trim() || "Untitled session";
+	return saveChatTitle(record, title.trim() || "Untitled session");
+}
+
+function finishPlanTitle(id: string, title?: string): void {
+	const record = getChat(id);
+	if (record?.pendingPlanTitle) saveChatTitle(record, title?.trim() || record.title);
+}
+
+function saveChatTitle(record: ChatRecord, title: string): ChatRecord {
+	delete record.pendingPlanTitle;
+	record.title = title;
 	writeChat(record);
-	emit("chats-changed", {});
+	emit("chats-changed", { chatId: record.id });
 	return record;
 }
 
@@ -228,11 +253,7 @@ function saveTree(id: string, tree: PlanTree): void {
 	writeChat(record);
 }
 
-/** Side-question threads (2026-11-02): one synchronous read-modify-write,
- *  so a concurrent turn's saveMessages (which re-reads the record) never
- *  loses a thread and a thread write never loses messages. Null when the
- *  chat is gone (a side answer finishing after session deletion). Silent
- *  and not conversation activity, like saveSettings. */
+/** Legacy side data used by imported records and injected delivery tests. */
 function updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null {
 	const record = getChat(id);
 	if (!record) return null;
@@ -243,8 +264,37 @@ function updateSideChats(id: string, update: (threads: SideChatThread[]) => Side
 	return next;
 }
 
+/** Remove legacy Ask transcripts and their copies in lesson history. */
+export function discardSavedSideQuestions(): number {
+	if (!fs.existsSync(PATHS.chats)) return 0;
+	let changed = 0;
+	for (const file of fs.readdirSync(PATHS.chats)) {
+		if (!/^[A-Za-z0-9_-]+\.json$/.test(file)) continue;
+		const id = file.slice(0, -5);
+		const record = getChat(id);
+		if (!record || record.id !== id || !Array.isArray(record.messages) || (!record.sideChats && !record.messages.some(isSideQuestionMarker))) continue;
+		const nextKeptId = new Map<string, string>();
+		let nextId: string | undefined;
+		for (const message of [...record.messages].reverse()) {
+			if (!isSideQuestionMarker(message)) nextId = message.id;
+			else if (nextId) nextKeptId.set(message.id, nextId);
+		}
+		record.messages = record.messages.filter(message => !isSideQuestionMarker(message)).map(message => {
+			if (message.role !== "custom" || message.customType !== "compaction") return message;
+			const details = message.details as { firstKeptMessageId?: string } | null;
+			const kept = details?.firstKeptMessageId && nextKeptId.get(details.firstKeptMessageId);
+			return kept ? { ...message, details: { ...details, firstKeptMessageId: kept } } : message;
+		});
+		delete record.sideChats;
+		writeChat(record);
+		changed++;
+	}
+	return changed;
+}
+
 export const chatStore: ChatStore = {
 	createChat,
+	createStackChat,
 	getChat,
 	listChats,
 	saveMessages,
@@ -252,6 +302,7 @@ export const chatStore: ChatStore = {
 	saveTree,
 	saveSettings,
 	renameChat,
+	finishPlanTitle,
 	deleteChat,
 	appendTurnUsage,
 	appendExtractionUsage,

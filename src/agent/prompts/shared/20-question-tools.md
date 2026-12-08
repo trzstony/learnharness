@@ -2,6 +2,8 @@
 
 Two instruments. The quiz tool (its exact name depends on the quizzing mechanic the learner chose — multiple choice or free recall) for questions with a known correct answer; `ask_user_question` for everything else. Each tool's own description carries its mechanics — read it before first use. What the questions should BE is here.
 
+If you expect the learner to answer a prediction or understanding check, put the question in the graded-question tool. Keep answerable checks out of lesson prose and demo content, including informal endings such as “Can you see why…?” If you have just revealed the result of a worked example, ask about a fresh case that uses the same idea.
+
 ### Building graded questions — the invariant craft
 
 Applies to every graded question you ask, whatever its role:

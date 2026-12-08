@@ -187,6 +187,8 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 		// 2026-09-27). The read-side sanitizer stays lenient for
 		// forward-compat.
 		const supported = WRITABLE_TOOL_KEYS as readonly string[];
+		// Older profiles can still carry this key when saving unrelated settings.
+		delete tools.map.animate;
 		for (const key of Object.keys(tools.map)) {
 			if (!supported.includes(key)) {
 				return { ok: false, error: `unknown tool "${key}" (supported: ${supported.join(", ")})` };

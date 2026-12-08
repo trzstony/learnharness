@@ -312,7 +312,7 @@ describe("visual maker with a learner image (fake model + fake headless)", () =>
 		]);
 		const result = await runVisualMaker({ brief: "Circle the yellow half.", image }, { engine, headless });
 
-		assert.match(text(requests[0]!), /ANNOTATING THE LEARNER'S IMAGE/, "the image doctrine joins the system prompt");
+		assert.match(text(requests[0]!), /LEARNER SOURCE IMAGE/, "the image doctrine joins the system prompt");
 		assert.match(text(requests[0]!), /The learner's image follows: 40×30 px/);
 		assert.equal(images(requests[0]!).length, 1, "the maker sees the picture up front");
 		assert.match(text(requests[1]!), /must place the learner's image exactly once .*\(found 0\)/, "an unplaced SVG is refused");
@@ -453,7 +453,7 @@ describe("visual job runner with an image", () => {
 		assert.ok(!result.svg.includes(image.data));
 		assert.equal(chatStore.getChat(job.chatId)?.imageSnapshots?.[image.snapshotId]?.data, image.data);
 		assert.equal(steers.length, 1);
-		assert.match(steers[0]!.content as string, /^The annotated image is drawn, verified by inspection/);
+		assert.match(steers[0]!.content as string, /^The source figure is captured and rendered in the lesson/);
 	});
 
 	it("an image gone by run time delivers a FAILED steer", async () => {

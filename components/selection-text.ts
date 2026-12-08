@@ -39,8 +39,8 @@ function besideBlock(node: Node): boolean {
 	return neighbours.some((sibling) => sibling?.nodeType === 1 && isBlock(sibling as Element));
 }
 
-export function sourceElements(viewport: ParentNode, messageId: string): Element[] {
-	return Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).filter((element) => element.getAttribute(SOURCE_ATTRIBUTE) === messageId);
+export function sourceElements(viewport: ParentNode, messageId: string, attribute = SOURCE_ATTRIBUTE): Element[] {
+	return Array.from(viewport.querySelectorAll(`[${attribute}]`)).filter(element => element.getAttribute(attribute) === messageId);
 }
 
 export function readSourceText(sources: readonly Element[]): { text: string; chunks: TextChunk[] } {
@@ -107,8 +107,17 @@ export function selectorFromBoundaries(text: string, chunks: readonly TextChunk[
 
 /** Normalised → raw offsets. Start: the last raw index at that normalised
  *  length (after a collapsed run); end: the first. */
-export function rawRangeFor(text: string, selector: TextSelector): { start: number; end: number } | null {
-	const found = findCitationText(text, selector);
+export function rawRangeFor(text: string, selector: TextSelector, useSavedOffsets = false): { start: number; end: number } | null {
+	let found;
+	if (useSavedOffsets) {
+		const normalized = text.replace(/\s+/g, " ");
+		const { start, end, prefix, suffix } = selector;
+		if (start >= prefix.length && normalized.slice(start, end) === selector.text.replace(/\s+/g, " ") &&
+			normalized.slice(start - prefix.length, start) === prefix && normalized.slice(end, end + suffix.length) === suffix) {
+			found = { start, end };
+		}
+	}
+	found ??= findCitationText(text, selector);
 	if (!found) return null;
 	const lengths = [0];
 	for (let i = 0; i < text.length; i++) {
@@ -155,30 +164,30 @@ function selectableSlice(chunk: TextChunk, range: Range): boolean {
 	return to > from;
 }
 
-export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
+export function captureSelection(viewport: Element, selection: Selection | null, attribute = SOURCE_ATTRIBUTE): CapturedSelection | null {
 	if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
 	const range = selection.getRangeAt(0).cloneRange();
 	const startElement = range.startContainer.nodeType === 1 ? (range.startContainer as Element) : range.startContainer.parentElement;
 	// The start decides the source, like T3; a selection that begins outside
 	// any message (e.g. a triple-click from the row above) resolves via its
 	// first selected text instead.
-	let source = startElement?.closest(`[${SOURCE_ATTRIBUTE}]`) ?? null;
+	let source = startElement?.closest(`[${attribute}]`) ?? null;
 	if (!source) {
-		source = Array.from(viewport.querySelectorAll(`[${SOURCE_ATTRIBUTE}]`)).find((element) => range.intersectsNode(element)) ?? null;
+		source = Array.from(viewport.querySelectorAll(`[${attribute}]`)).find((element) => range.intersectsNode(element)) ?? null;
 	}
 	if (!source || !viewport.contains(source)) return null;
-	const messageId = source.getAttribute(SOURCE_ATTRIBUTE);
+	const messageId = source.getAttribute(attribute);
 	// Live (still streaming) messages carry c_ ids replaced at persist.
-	if (!messageId || messageId.startsWith("c_")) return null;
-	const { text, chunks } = readSourceText(sourceElements(viewport, messageId));
+	if (!messageId || (attribute === SOURCE_ATTRIBUTE && messageId.startsWith("c_"))) return null;
+	const { text, chunks } = readSourceText(sourceElements(viewport, messageId, attribute));
 	const selected = chunks.filter((chunk) => selectableSlice(chunk, range));
 	const first = selected[0];
 	const last = selected.at(-1);
 	if (!first || !last) return null;
 	// The end must not leave this message (another message or the page).
 	const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
-	const endSource = endElement?.closest(`[${SOURCE_ATTRIBUTE}]`);
-	if (endSource && endSource.getAttribute(SOURCE_ATTRIBUTE) !== messageId) return null;
+	const endSource = endElement?.closest(`[${attribute}]`);
+	if (endSource && endSource.getAttribute(attribute) !== messageId) return null;
 	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
 	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
 	const selector = selectorFromBoundaries(text, chunks, start, end);

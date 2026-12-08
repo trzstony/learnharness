@@ -22,18 +22,15 @@ test("whole-view snapshots retain history, host display order/visibility and unt
   (input.composer as { text: string }).text = "newer edit";
   assert.equal(view.composer.text, "  retained composer\n");
 });
-test("view contexts cover custom question/problem payloads and every published editor state without narrowing visibility", () => {
+test("view contexts cover custom question payloads and every published editor state without narrowing visibility", () => {
   const base = { sessionId: "one", surfaceTarget, contractVersion: 1, pluginId: "custom", typeId: "code", label: "Code" };
-  const occurrence = { messageId: "pose", contentIndex: 0, toolCallId: "call", toolName: "custom_problem" };
-  for (const type of ["plugin-question-answer", "plugin-problem-submission"] as const) for (const editor of [{ status: "empty" as const }, { status: "unready" as const, value: false }, { status: "ready" as const, value: { nested: [0, null, ""] } }]) {
-    const input: PluginSessionViewInput = type === "plugin-question-answer"
-      ? { ...base, type, sessionKind: "teaching", channels: ["answer", "thinking"], question: { ...base, occurrence, questionId: "question", variant: "probe", showThinking: true }, expanded: false, revealed: false, available: false,
-          input: { question: "Custom question", payload: { reference: "Whole view includes custom input too" } }, draft: { answer: editor, thinking: "custom thinking", readingThinking: "reading" } }
-      : { ...base, type, sessionKind: "practice", channels: ["submission", "thinking"], problem: { ...base, occurrence, problemId: "problem", statement: "Custom problem" }, expanded: true, available: false,
-          input: { statement: "Custom problem", mode: "composition", modelSolution: "Saved input is available", payload: { starter: "code" } }, draft: { submission: editor, thinking: "custom thinking" } };
+  const occurrence = { messageId: "pose", contentIndex: 0, toolCallId: "call", toolName: "custom_question" };
+  for (const editor of [{ status: "empty" as const }, { status: "unready" as const, value: false }, { status: "ready" as const, value: { nested: [0, null, ""] } }]) {
+    const input: PluginSessionViewInput = { ...base, type: "plugin-question-answer", sessionKind: "teaching", channels: ["answer", "thinking"], question: { ...base, occurrence, questionId: "question", variant: "probe", showThinking: true }, expanded: false, revealed: false, available: false,
+          input: { question: "Custom question", payload: { reference: "Whole view includes custom input too" } }, draft: { answer: editor, thinking: "custom thinking", readingThinking: "reading" } };
     const view = capturePluginSessionView({ ...source(), input });
     assert.deepEqual(view.input, input); assert.notEqual(view.input, input);
-    if (view.input.type !== "plugin-question-answer" && view.input.type !== "plugin-problem-submission") return;
+    if (view.input.type !== "plugin-question-answer") return;
     assert.ok(Object.isFrozen(view.input.input.payload)); assert.ok(Object.isFrozen(view.input.draft));
     assert.equal(view.input.surfaceTarget, surfaceTarget); assert.equal("onAccepted" in view, false);
   }

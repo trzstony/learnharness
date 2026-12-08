@@ -13,7 +13,6 @@ const guides = {
 	"plugin-ui": ["Controlled host UI", "../plugin-authoring.md#controlled-host-ui"],
 	"plugin-tree": ["Tree behavior", "../plugin-tree-contract.md"],
 	"plugin-questions": ["Question lifecycle", "../plugin-question-contract.md"],
-	"plugin-problems": ["Practice problem lifecycle", "../plugin-problem-contract.md"],
 	"plugin-submissions": ["Submission interception", "../plugin-session-extension-contract.md"],
 	"plugin-view-context": ["Session view context", "../plugin-view-context.md"],
 	"plugin-agents": ["Managed agents", "../plugin-authoring.md#managed-conversational-agents"],

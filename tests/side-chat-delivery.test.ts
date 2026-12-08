@@ -59,7 +59,9 @@ function fixture() {
 	chatStore.saveMessages(chat.id, [newUserMessage("Teach me"), explanation, question]);
 	const anchor = { messageId: explanation.id, partId: `${explanation.id}-t0`, blockIndex: 99_999, blockText: "FORGED-PASSAGE" };
 	const finish = (text = "Partial helper text AND LATE COMPLETION") => stream!.push({ type: "done", reason: "stop", message: fauxAssistantMessage(text) });
-	return { service, chatId: chat.id, anchor, finish, contexts, calls: () => calls };
+	// Delivery-composition fixtures can explicitly inject legacy side context.
+	const legacyContext = { snapshot: (id: string) => [...(chatStore.getChat(id)?.sideChats ?? []), ...service.snapshot(id)] };
+	return { service, legacyContext, chatId: chat.id, anchor, finish, contexts, calls: () => calls };
 }
 function aggregate(f: ReturnType<typeof fixture>) {
 	const window = catalogContextLimits().get("openrouter:z-ai/glm-5.3-flash") ?? 150_000;
@@ -84,7 +86,7 @@ function gradedAnswer() {
 		correctIndices: resolveCorrect(args.correctAnswer, options).indices, explanation: args.explanation, createdAt: at },
 	{ values: ["b"], thinking: "My reasoning", confidence: 75 });
 }
-async function mainInput(chatId: string, input: unknown, service: ReturnType<typeof createSideChatService>) {
+async function mainInput(chatId: string, input: unknown, service?: Pick<ReturnType<typeof createSideChatService>, "snapshot">) {
 	const main = createFauxCore({}); const contexts: TranscriptContext[] = [];
 	main.appendResponses([(context) => { contexts.push(context); return fauxAssistantMessage("The teacher moves on."); }]);
 	const engine: PiEngine = { model: main.getModel(), streamFn: main.streamSimple };
@@ -190,7 +192,7 @@ describe("reasoning option × side-request composition", () => {
 				});
 				if (!internal) checkConstituents();
 				return agent;
-			}, f.service);
+			}, f.legacyContext);
 			assert.equal(response.status, 200); const turn = runningTurn(f.chatId); if (turn) await new Response(turn.subscribe()).text();
 			assert.equal(contexts.length, expectedCalls); assert.equal(reads, internal ? 1 : 0);
 			assert.equal(validations.at(-1)!.references, expectedRefusal && !assembled ? 0 : threads.length * 2,
@@ -217,7 +219,7 @@ describe("reasoning option × side-request composition", () => {
 				if (failure.role === "assistant") assert.equal(failure.errorMessage, SIDE_CONTEXT_BUDGET_ERROR);
 				const larger = piModels().getModels("openai").filter((model) => model.contextWindow > window * 1.5).sort((a, b) => b.contextWindow - a.contextWindow)[0]!;
 				assert.ok(larger); chatStore.saveSettings(f.chatId, { model: { provider: "openai", id: larger.id } });
-				const retried = await mainInput(f.chatId, { type: "retry" }, f.service);
+				const retried = await mainInput(f.chatId, { type: "retry" }, f.legacyContext);
 				assert.equal(retried.contexts.length, 1); assertRawWire(retried.contexts[0]!);
 				assert.equal(reads, internal ? 1 : 0, "Retry never replays completed tools");
 				const saved = chatStore.getChat(f.chatId)!;
@@ -261,12 +263,12 @@ describe("append-only main-request delivery", () => {
 		const response = await f.service.ask(f.chatId, { anchor: f.anchor, text: "Why?", quotes: [], requestId: "ask_first" });
 		const reader = await seenPartial(response);
 		const before = chatStore.getChat(f.chatId)!.messages;
-		const result = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.service);
+		const result = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.legacyContext);
 		assert.equal(result.response.status, 200);
 		assert.ok(Object.hasOwn(f.service.list(f.chatId)!.answering, "side_explanation"), "teacher finishes while helper is still running");
 		const record = chatStore.getChat(f.chatId)!;
 		assert.deepEqual(record.messages.slice(0, before.length), before, "earlier transcript is byte-equivalent");
-		assert.equal(record.sideChats![0]!.contextSnapshot, undefined);
+		assert.equal(record.sideChats, undefined);
 		const markers = record.messages.filter((message) => message.role === "custom" && message.customType === "side-question");
 		assert.equal(markers.length, 2);
 		assert.equal(record.messages[before.length]!.role, "toolResult", "native result remains adjacent to its question call");
@@ -278,8 +280,8 @@ describe("append-only main-request delivery", () => {
 		const frozenMain = record.messages;
 		f.finish(); await f.service.settled(f.chatId, "side_explanation"); await reader.cancel();
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages, frozenMain);
-		assert.match(chatStore.getChat(f.chatId)!.sideChats![0]!.messages.at(-1)!.text, /LATE COMPLETION/);
-		const next = await mainInput(f.chatId, { type: "text", text: "LATEST MAIN STEP" }, f.service);
+		assert.match(f.service.list(f.chatId)!.threads[0]!.messages.at(-1)!.text, /LATE COMPLETION/);
+		const next = await mainInput(f.chatId, { type: "text", text: "LATEST MAIN STEP" }, f.legacyContext);
 		assert.equal(next.response.status, 200);
 		const secondWire = JSON.stringify(next.contexts);
 		assert.match(secondWire, /LATE COMPLETION/);
@@ -291,13 +293,13 @@ describe("append-only main-request delivery", () => {
 		await f.service.settled(f.chatId, "side_explanation"); await laterReader.cancel();
 		assert.match(JSON.stringify(f.contexts.at(-1)), /LATEST MAIN STEP/, "an old thread's helper still receives the latest visible lesson");
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages, secondMain, "helper settlement never injects into main history");
-		const third = await mainInput(f.chatId, { type: "text", text: "Continue the main lesson" }, f.service);
+		const third = await mainInput(f.chatId, { type: "text", text: "Continue the main lesson" }, f.legacyContext);
 		assert.equal(third.response.status, 200);
 		assert.match(JSON.stringify(third.contexts), /LATE FOLLOW-UP ANSWER/);
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages.slice(0, secondMain.length), secondMain);
 		const markerCount = chatStore.getChat(f.chatId)!.messages.filter((message) => message.role === "custom" && message.customType === "side-question").length;
 		assert.deepEqual(sideConversationEntries(chatStore.getChat(f.chatId)!), []);
-		await mainInput(f.chatId, { type: "text", text: "One more main input" }, f.service);
+		await mainInput(f.chatId, { type: "text", text: "One more main input" }, f.legacyContext);
 		assert.equal(chatStore.getChat(f.chatId)!.messages.filter((message) => message.role === "custom" && message.customType === "side-question").length, markerCount);
 	});
 
@@ -308,7 +310,7 @@ describe("append-only main-request delivery", () => {
 		const link = serializeCitation({ version: 1, chatId: f.chatId, messageId: "explanation", text: "Selected prose", start: 0, end: 14, prefix: "", suffix: "" });
 		const input = parseSideAskInput({ anchor: f.anchor, text: "Clarify", quotes: ["Selected prose"], quoteCitations: [link] });
 		const response = await f.service.ask(f.chatId, input); const reader = await seenPartial(response);
-		const thread = chatStore.getChat(f.chatId)!.sideChats![0]!;
+		const thread = f.service.list(f.chatId)!.threads[0]!;
 		assert.equal(thread.id, "side_work");
 		assert.equal(collectCitations(thread.messages[0]!.quoteCitations![0]!)[0]!.citation.messageId, "explanation");
 		f.finish(); await f.service.settled(f.chatId, thread.id); await reader.cancel();
@@ -330,14 +332,14 @@ describe("append-only main-request delivery", () => {
 		assert.equal(dismissed.status, 200);
 		const saved = chatStore.getChat(f.chatId)!;
 		assert.equal(runningTurn(f.chatId), undefined);
-		assert.equal(saved.sideChats![0]!.contextSnapshot, undefined);
+		assert.equal(saved.sideChats, undefined);
 		assert.equal(saved.messages.at(-1)!.role, "toolResult");
 		assert.equal(saved.messages.filter((message) => message.role === "custom" && message.customType === "side-question").length, 0);
 		const later = await f.service.ask(f.chatId, { threadId: "side_explanation", text: "After dismissal", quotes: [] });
 		const laterReader = await seenPartial(later); f.finish("LATE DISMISSAL REPLY");
 		await f.service.settled(f.chatId, "side_explanation"); await laterReader.cancel();
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages, saved.messages);
-		const next = await mainInput(f.chatId, { type: "text", text: "Continue after dismissal" }, f.service);
+		const next = await mainInput(f.chatId, { type: "text", text: "Continue after dismissal" }, f.legacyContext);
 		assert.match(JSON.stringify(next.contexts), /LATE DISMISSAL REPLY/);
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages.slice(0, saved.messages.length), saved.messages);
 	});
@@ -349,13 +351,13 @@ describe("append-only main-request delivery", () => {
 		parkDismissal(f.chatId, { type: "dismiss", toolCallId: "check", answer: { ...gradedAnswer(), dismissed: true } });
 		applyParkedDismissal(chatStore, f.chatId);
 		const saved = chatStore.getChat(f.chatId)!;
-		assert.equal(saved.sideChats![0]!.contextSnapshot, undefined);
+		assert.equal(saved.sideChats, undefined);
 		assert.equal(saved.messages.at(-1)!.role, "toolResult");
 		assert.equal(saved.messages.filter((message) => message.role === "custom" && message.customType === "side-question").length, 0);
 		assert.doesNotMatch(JSON.stringify(saved.messages), /Partial helper text/);
 		f.finish(); await f.service.settled(f.chatId, "side_explanation"); await reader.cancel();
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages, saved.messages);
-		const next = await mainInput(f.chatId, { type: "text", text: "After parked dismissal" }, f.service);
+		const next = await mainInput(f.chatId, { type: "text", text: "After parked dismissal" }, f.legacyContext);
 		const wire = JSON.stringify(next.contexts);
 		assert.match(wire, /LATE COMPLETION/);
 		assert.equal(wire.split("Partial helper text").length - 1, 1);
@@ -366,7 +368,7 @@ describe("append-only main-request delivery", () => {
 		const first = await f.service.ask(f.chatId, ask); const firstReader = await seenPartial(first); await firstReader.cancel();
 		const repeated = await f.service.ask(f.chatId, ask); const secondReader = await seenPartial(repeated);
 		assert.equal(f.calls(), 1);
-		assert.equal(chatStore.getChat(f.chatId)!.sideChats![0]!.messages.filter((message) => message.role === "user").length, 1);
+		assert.equal(f.service.list(f.chatId)!.threads[0]!.messages.filter((message) => message.role === "user").length, 1);
 		const watcher = f.service.watch(f.chatId, "side_explanation"); const watcherReader = await seenPartial(watcher);
 		f.finish(); await f.service.settled(f.chatId, "side_explanation"); await secondReader.cancel(); await watcherReader.cancel();
 		assert.equal((await f.service.ask(f.chatId, ask)).status, 200);
@@ -378,23 +380,28 @@ describe("append-only main-request delivery", () => {
 		assert.equal(sideSegmentId(chatStore.getChat(f.chatId)!.messages, "question"), "explanation");
 		const response = await f.service.ask(f.chatId, { anchor: { ...f.anchor, messageId: "question", partId: "question-t0" }, text: "Question wording?", quotes: ["Which is continuous?"] });
 		const reader = await seenPartial(response); f.finish(); await f.service.settled(f.chatId, "side_explanation"); await reader.cancel();
-		const thread = chatStore.getChat(f.chatId)!.sideChats![0]!;
+		const thread = f.service.list(f.chatId)!.threads[0]!;
 		assert.equal(thread.id, "side_explanation"); assert.equal(thread.anchor.messageId, "explanation");
 		assert.equal(thread.anchor.blockIndex, 0); assert.equal(thread.anchor.blockText, "Explanation about continuity.");
 		assert.doesNotMatch(JSON.stringify(f.contexts), /SECRET-KEY|FORGED-PASSAGE/);
 	});
 
-	it("first opening a past segment still contributes new exchanges to the next teacher request", async () => {
+	it("keeps an open Ask conversation out of the normal teacher request and lesson history", async () => {
 		const f = fixture();
-		await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.service);
-		const response = await f.service.ask(f.chatId, { anchor: f.anchor, text: "An old question", quotes: [] });
-		const reader = await seenPartial(response); f.finish(); await f.service.settled(f.chatId, "side_explanation"); await reader.cancel();
-		const record = chatStore.getChat(f.chatId)!;
-		assert.equal(record.sideChats![0]!.contextSnapshot, undefined);
-		assert.equal(sideConversationEntries(record).length, 2);
-		const next = await mainInput(f.chatId, { type: "text", text: "Keep teaching" }, f.service);
-		assert.match(JSON.stringify(next.contexts), /An old question/);
-		assert.deepEqual(sideConversationEntries(chatStore.getChat(f.chatId)!), []);
+		const response = await f.service.ask(f.chatId, { anchor: f.anchor, text: "Only in Ask", quotes: [] });
+		const reader = await seenPartial(response);
+		const first = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() });
+		assert.equal(first.response.status, 200);
+		assert.doesNotMatch(JSON.stringify(first.contexts), /Only in Ask|Partial helper text/);
+		f.finish();
+		await f.service.settled(f.chatId, "side_explanation");
+		await reader.cancel();
+		const second = await mainInput(f.chatId, { type: "text", text: "Keep teaching" });
+		assert.equal(second.response.status, 200);
+		assert.doesNotMatch(JSON.stringify(second.contexts), /Only in Ask|LATE COMPLETION/);
+		const saved = chatStore.getChat(f.chatId)!;
+		assert.equal(saved.sideChats, undefined);
+		assert.ok(!saved.messages.some(message => message.role === "custom" && message.customType === "side-question"));
 	});
 
 	it("keeps saved delivery watermarks immutable while later thread writes preserve that native prefix", () => {
@@ -402,7 +409,7 @@ describe("append-only main-request delivery", () => {
 		const thread: SideChatThread = { id: "side_explanation", anchor: f.anchor, open: true, createdAt: at, messages: [{ id: "q", role: "user", text: "Before request", at }] };
 		chatStore.updateSideChats(f.chatId, () => [thread]);
 		const original = chatStore.getChat(f.chatId)!.messages;
-		const entries = sideConversationEntries({ messages: original, sideChats: f.service.snapshot(f.chatId) });
+		const entries = sideConversationEntries({ messages: original, sideChats: f.legacyContext.snapshot(f.chatId) });
 		chatStore.saveMessages(f.chatId, [...original, ...entries]);
 		assert.deepEqual(sideConversationEntries(chatStore.getChat(f.chatId)!), []);
 		chatStore.updateSideChats(f.chatId, (threads) => threads.map((entry) => ({ ...entry, messages: [...entry.messages, { id: "late", role: "assistant", text: "New raw reply", at }] })));
@@ -418,11 +425,11 @@ describe("append-only main-request delivery", () => {
 		const save = chatStore.saveMessages;
 		chatStore.saveMessages = () => { throw new Error("Synthetic delivery write failure"); };
 		try {
-			const failed = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.service);
+			const failed = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.legacyContext);
 			assert.equal(failed.response.status, 500); assert.equal(failed.contexts.length, 0);
 		} finally { chatStore.saveMessages = save; }
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages, before.messages);
-		const accepted = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.service);
+		const accepted = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.legacyContext);
 		assert.equal(accepted.response.status, 200); assert.match(JSON.stringify(accepted.contexts), /Keep this exchange/);
 		f.finish(); await f.service.settled(f.chatId, "side_explanation"); await reader.cancel();
 	});
@@ -434,11 +441,11 @@ describe("append-only main-request delivery", () => {
 		], { stopReason: "toolUse" }), id: "question" }]);
 		const response = await f.service.ask(f.chatId, { anchor: f.anchor, text: "A question during the batch", quotes: [] });
 		const reader = await seenPartial(response);
-		const first = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.service);
+		const first = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.legacyContext);
 		assert.equal(first.response.status, 200); assert.equal(first.contexts.length, 0);
 		assert.equal(chatStore.getChat(f.chatId)!.messages.at(-1)!.role, "toolResult");
 		f.finish(); await f.service.settled(f.chatId, "side_explanation"); await reader.cancel();
-		const second = await mainInput(f.chatId, { type: "answer", toolCallId: "check2", answer: gradedAnswer() }, f.service);
+		const second = await mainInput(f.chatId, { type: "answer", toolCallId: "check2", answer: gradedAnswer() }, f.legacyContext);
 		assert.equal(second.response.status, 200); assert.match(JSON.stringify(second.contexts), /LATE COMPLETION/);
 		assert.doesNotMatch(JSON.stringify(second.contexts), /still generating/);
 		assert.deepEqual(chatStore.getChat(f.chatId)!.messages.slice(2, 5).map((message) => message.role), ["assistant", "toolResult", "toolResult"]);
@@ -453,7 +460,7 @@ describe("append-only main-request delivery", () => {
 		const service = { ...f.service, snapshot: (id: string) => {
 			if (++captures === 2) chatStore.updateSideChats(id, (threads) => threads.map((entry) => ({ ...entry,
 				messages: [...entry.messages, { id: "gap_answer", role: "assistant", text: "FIRST CALL GAP REPLY", at: new Date().toISOString() }] })));
-			return f.service.snapshot(id);
+			return f.legacyContext.snapshot(id);
 		} };
 		const result = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, service);
 		assert.equal(result.response.status, 200); assert.equal(result.contexts.length, 1);
@@ -493,7 +500,7 @@ describe("append-only main-request delivery", () => {
 					}
 					return { content: [{ type: "text", text: "Synthetic file contents" }], details: {} };
 				} },
-			} }), f.service);
+			} }), f.legacyContext);
 		assert.equal(response.status, 200); const turn = runningTurn(f.chatId); if (turn) await new Response(turn.subscribe()).text();
 		assert.equal(contexts.length, 3); assert.equal(toolCalls, 2);
 		assert.doesNotMatch(JSON.stringify(contexts[0]), /LATE COMPLETION|A follow-up during file reading/);
@@ -509,14 +516,14 @@ describe("append-only main-request delivery", () => {
 			assert.equal(saved.messages[index + 1]!.role, "custom", "updates follow the tool result, never split its native pair");
 		}
 		assert.doesNotMatch(JSON.stringify(saved.messages), /AFTER LAST REQUEST/, "settlement must not publish or schedule a fourth call");
-		const next = await mainInput(f.chatId, { type: "text", text: "Continue" }, f.service);
+		const next = await mainInput(f.chatId, { type: "text", text: "Continue" }, f.legacyContext);
 		assert.match(JSON.stringify(next.contexts), /AFTER LAST REQUEST/);
 		f.finish(); await f.service.settled(f.chatId, "side_explanation"); await lastReader!.cancel();
 	});
 
 	it("refuses aggregate all-thread overflow before the first provider call, retaining the input and every undelivered raw exchange", async () => {
 		const f = fixture(); const threads = aggregate(f); const original = chatStore.getChat(f.chatId)!.messages;
-		const result = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.service);
+		const result = await mainInput(f.chatId, { type: "answer", toolCallId: "check", answer: gradedAnswer() }, f.legacyContext);
 		assert.equal(result.response.status, 200); assert.equal(result.contexts.length, 0);
 		const saved = chatStore.getChat(f.chatId)!;
 		assert.deepEqual(saved.messages.slice(0, original.length), original);
@@ -538,7 +545,7 @@ describe("append-only main-request delivery", () => {
 			(opts) => createTeacherAgent(undefined, { ...opts, engine, tools: { offline_read: {
 				name: "offline_read", label: "Offline read", description: "Synthetic tool", parameters: Type.Object({}),
 				execute: async () => { reads++; aggregate(f); return { content: [{ type: "text", text: "COMPLETED TOOL WORK" }], details: null }; },
-			} } }), f.service);
+			} } }), f.legacyContext);
 		assert.equal(response.status, 200); const turn = runningTurn(f.chatId); if (turn) await new Response(turn.subscribe()).text();
 		assert.equal(contexts.length, 1); assert.equal(reads, 1);
 		const stopped = chatStore.getChat(f.chatId)!;
@@ -549,7 +556,7 @@ describe("append-only main-request delivery", () => {
 		const larger = [...catalogContextLimits()].filter(([key]) => key.startsWith("openrouter:")).sort((a, b) => b[1] - a[1])[0]!;
 		assert.ok(larger[1] > (catalogContextLimits().get("openrouter:z-ai/glm-5.3-flash") ?? 150_000) * 1.5);
 		chatStore.saveSettings(f.chatId, { model: { provider: "openrouter", id: larger[0].slice("openrouter:".length) } });
-		const retried = await mainInput(f.chatId, { type: "retry" }, f.service);
+		const retried = await mainInput(f.chatId, { type: "retry" }, f.legacyContext);
 		assert.equal(retried.contexts.length, 1); assert.equal(reads, 1, "completed tool is not replayed");
 		const saved = chatStore.getChat(f.chatId)!;
 		assert.deepEqual(saved.messages.slice(0, stopped.messages.length), stopped.messages);
@@ -578,7 +585,7 @@ describe("append-only main-request delivery", () => {
 		const prompt = Math.ceil(composeInstructions("teacher").length / 4);
 		const queueCombined = () => {
 			const live = agent.state.messages.filter((message) => (message as { role: string }).role !== "system") as LhMessage[];
-			const updates = sideConversationEntries({ messages: live, sideChats: f.service.snapshot(f.chatId) });
+			const updates = sideConversationEntries({ messages: live, sideChats: f.legacyContext.snapshot(f.chatId) });
 			assert.ok(projectedContextTokens([...live, ...updates], prompt) < budget, "side-only request fits");
 			assert.ok(projectedContextTokens([...live, learner], prompt) < budget, "steer-only request fits");
 			assert.ok(projectedContextTokens([...live, ...updates, learner], prompt) > selected[1], "combined request exceeds even the whole window");
@@ -604,7 +611,7 @@ describe("append-only main-request delivery", () => {
 			} } });
 			if (phase === "first") queueCombined();
 			return agent;
-		}, f.service);
+		}, f.legacyContext);
 		assert.equal(response.status, 200); const turn = runningTurn(f.chatId); if (turn) await new Response(turn.subscribe()).text();
 		assert.equal(contexts.length, phase === "first" ? 0 : 1); assert.equal(reads, phase === "first" ? 0 : 1);
 		const stopped = chatStore.getChat(f.chatId)!;
@@ -621,7 +628,7 @@ describe("append-only main-request delivery", () => {
 		const larger = [...catalogContextLimits()].filter(([key]) => key.startsWith("openrouter:")).sort((a, b) => b[1] - a[1])[0]!;
 		assert.ok(larger[1] > selected[1] * 1.5);
 		chatStore.saveSettings(f.chatId, { model: { provider: "openrouter", id: larger[0].slice("openrouter:".length) } });
-		const retried = await mainInput(f.chatId, { type: "retry" }, f.service);
+		const retried = await mainInput(f.chatId, { type: "retry" }, f.legacyContext);
 		assert.equal(retried.contexts.length, 1); assert.equal(reads, phase === "first" ? 0 : 1, "no completed tool replay");
 		const saved = chatStore.getChat(f.chatId)!;
 		assert.deepEqual(saved.messages.slice(0, stopped.messages.length), stopped.messages);
@@ -641,6 +648,6 @@ describe("append-only main-request delivery", () => {
 		} }) });
 		await (await service.ask(f.chatId, { anchor: f.anchor, text: "Why?", quotes: [] })).text();
 		assert.equal(chatStore.getChat(f.chatId)!.turns?.length ?? 0, 0);
-		assert.match(chatStore.getChat(f.chatId)!.sideChats![0]!.messages.at(-1)!.error!, /Not dispatched/);
+		assert.match(service.list(f.chatId)!.threads[0]!.messages.at(-1)!.error!, /Not dispatched/);
 	});
 });

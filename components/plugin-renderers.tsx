@@ -16,7 +16,7 @@ export const BUILTIN_MERMAID_LANGUAGE = "mermaid";
 /** Only actual exclusive presentation claims: not every backend/internal tool.
  * A function avoids eager access across the existing artifact/chat module cycle. */
 export function reservedToolRendererNames(): string[] {
-	return [...new Set([...Object.keys(artifactRenderers), ...QUESTION_TOOLS, "plan_init"])];
+	return [...new Set([...Object.keys(artifactRenderers), ...QUESTION_TOOLS, "plan_init", "set_learning_intention", "present_node", "material_answer", "stack_recap"])];
 }
 
 function RendererMount({ registration, mount, label, fallback }: {

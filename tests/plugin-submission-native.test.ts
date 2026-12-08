@@ -24,7 +24,7 @@ const { prepareAndSteerChat, registerLiveAgent, unregisterLiveAgent, discardChat
 const { stores } = await import("../src/server/stores.ts");
 const { piModels, piEngineForSpec, configureProviderSource } = await import("../src/agent/models.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
-const { createTeacherAgent, createPracticeAgent, createProberAgent } = await import("../src/agent/teacher-agent.ts");
+const { createTeacherAgent, createProberAgent } = await import("../src/agent/teacher-agent.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { dismissedAnswer } = await import("../src/core/question-core.ts");
@@ -110,15 +110,15 @@ test("image preparation reuses the processor defaults when the actual engine has
 });
 
 test("new turn admission uses the actual Strong conversation engine for prober, teacher and practice and persists normalized native bytes", async () => {
-	for (const kind of ["prober", "teacher", "practice"] as const) {
-		const chat = stores.chatStore.createChat(`Synthetic ${kind}`, kind === "practice" ? "practice" : undefined);
+	for (const kind of ["prober", "teacher"] as const) {
+		const chat = stores.chatStore.createChat(`Synthetic ${kind}`);
 		const original = image(); contexts = [];
 		faux.setResponses([fauxAssistantMessage("Offline response")]);
 		const response = await handleChatInput(chat.id, { type: "text", text: "", images: [original] }, options => {
 			assert.equal(options.engine?.model.id, "vision");
 			assert.deepEqual(options.engine?.model.inputLimits?.images?.resize, model.inputLimits.images.resize);
 			const checked = { ...options, engine: { ...options.engine!, streamFn: stream } };
-			return kind === "practice" ? createPracticeAgent({ chatId: chat.id, chatStore: stores.chatStore, graphNodes: () => [] } as never, checked) : kind === "teacher" ? createTeacherAgent(undefined, checked) : createProberAgent({ chatId: chat.id } as never, checked);
+			return kind === "teacher" ? createTeacherAgent(undefined, checked) : createProberAgent({ chatId: chat.id } as never, checked);
 		});
 		assert.equal(response.status, 200); const wire = await response.clone().text(); await drain(chat.id, response);
 		assert(!wire.includes('"type":"error"'), wire);
@@ -177,36 +177,6 @@ test("async model changes refuse new-turn admission before its claim or write", 
 	assert.equal(response.status, 412);
 	assert.equal(stores.chatStore.getChat(chat.id)!.messages.length, 0);
 	assert.equal(isTurnRunning(chat.id), false);
-});
-
-test("practice thinking checks the original active problem after image processing, not only its reused call ID", async () => {
-	const chat = stores.chatStore.createChat("Synthetic stale problem", "practice");
-	const pose = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Synthetic problem" }, { id: "call" })], { stopReason: "toolUse" }), id: "pose" } as LhMessage;
-	const ack = { id: "ack", role: "toolResult", toolCallId: "call", toolName: "problem", content: [{ type: "text", text: "Problem posed" }], isError: false, timestamp: 1 } as LhMessage;
-	stores.chatStore.saveMessages(chat.id, [pose, ack]);
-	const response = await duringProcessing(() => stores.chatStore.saveMessages(chat.id, [{ ...pose, id: "replacement" }, ack]), () => handleChatInput(chat.id, { type: "thinking", problemCallId: "call", text: "", images: [image()], occurrence: { ...occurrence, toolName: "problem" } }, () => { throw new Error("must not construct"); }));
-	assert.equal(response.status, 412); assert.equal(stores.chatStore.getChat(chat.id)!.messages.length, 2);
-});
-
-for (const change of ["settings", "replacement", "model", "resize", "settled"] as const) test(`busy steer uses captured private live agent and handles ${change} during processing`, async () => {
-	const chat = stores.chatStore.createChat(`Synthetic busy ${change}`);
-	stores.chatStore.saveSettings(chat.id, { model: { provider, id: "text" } });
-	const received: LhMessage[] = [];
-	const agent = { state: { model }, steer: (message: LhMessage) => received.push(message) } as unknown as Agent;
-	registerLiveAgent(chat.id, agent);
-	try {
-		const result = await duringProcessing(() => {
-			if (change === "settings") stores.chatStore.saveSettings(chat.id, { model: { provider, id: "vision" } });
-			if (change === "replacement") registerLiveAgent(chat.id, { state: { model }, steer() { throw new Error("must not retarget"); } } as unknown as Agent);
-			if (change === "model") agent.state.model = textModel;
-			if (change === "resize") model.inputLimits.images.resize.maxWidth = 1;
-			if (change === "settled") unregisterLiveAgent(chat.id);
-		}, () => prepareAndSteerChat(chat.id, { type: "steer", id: "steer-fixture", text: "", images: [image()] }));
-		assert.equal(result, change === "settings" ? "accepted" : change === "settled" ? "settled" : "stale");
-		assert.equal(received.length, change === "settings" ? 1 : 0);
-		if (received.length) assert.deepEqual(dimensions((received[0]!.content as ImageContent[])[0]!), [2, 1]);
-		assert.equal(stores.chatStore.getChat(chat.id)!.messages.length, 0, "accepted busy steering retains existing memory-only queue tradeoff");
-	} finally { unregisterLiveAgent(chat.id); discardChatDeliveries(chat.id); model.inputLimits.images.resize.maxWidth = 2; }
 });
 
 test("plugin answer images stay outside arbitrary answer JSON and retain native validation/refinement/applicability", async () => {

@@ -10,6 +10,7 @@ import type { LhMessage } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
+import type { StackMode } from "../stacks.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
@@ -24,6 +25,8 @@ export type ChatKind = "teach" | "practice";
 export interface ChatRecord {
 	id: string;
 	title: string;
+	/** New lessons can adopt a title from their plan until named by the learner. */
+	pendingPlanTitle?: true;
 	createdAt: string;
 	updatedAt: string;
 	messages: LhMessage[];
@@ -31,6 +34,9 @@ export interface ChatRecord {
 	imageSnapshots?: Record<string, ImageSnapshot>;
 	/** The session's kind; an absent field reads as teach. */
 	kind?: ChatKind;
+	stack?: true;
+	/** Retained for reading sessions created before the single teaching flow. */
+	stackMode?: StackMode;
 	/** The session's plan tree, written by the native plan tools. */
 	tree?: PlanTree;
 	/** Append-only usage log, separate from message history: one entry per billed
@@ -43,9 +49,7 @@ export interface ChatRecord {
 	extractions?: ExtractionRunUsage[];
 	/** Per-chat model/thinking overrides for the conversation agents. */
 	settings?: ChatSettings;
-	/** Durable clarification threads. Each explanation and associated check
-	 * shares one thread. Every main request appends new raw exchanges across
-	 * all threads; already-recorded teacher history is never rewritten. */
+	/** Legacy saved Ask conversations, removed during startup cleanup. */
 	sideChats?: SideChatThread[];
 	/** Schema version. Absence denotes version 1; writes stamp the current
 	 * supported version. Reads refuse records stamped newer than this build
@@ -118,6 +122,10 @@ export interface SideChatAnchor {
 	/** The block's markdown source when the thread was opened — the
 	 *  default quote, and the anchor's text if the record is ever re-split. */
 	blockText: string;
+	/** A source reader conversation is anchored to the document block. */
+	material?: { sourceId: string; page?: number; block: number };
+	/** The saved map item whose note opened this conversation. */
+	stackNote?: string;
 }
 
 /** One message in a side thread. Plain text, never native pi history: the
@@ -127,6 +135,10 @@ export interface SideChatMessage {
 	role: "user" | "assistant";
 	/** The learner's question, or the side answer (markdown). */
 	text: string;
+	/** Learner chose to look up a clip for this question. */
+	mode?: "youtube";
+	/** An assistant's verified, playable YouTube moment. */
+	youtubeClip?: import("../youtube.ts").YouTubeClip;
 	/** user only: the passages the learner attached to this question. */
 	quotes?: string[];
 	/** Matching canonical Tutor quote links retain each passage's actual
@@ -233,6 +245,8 @@ export const HANDOFF_TEXT =
 	"Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. " +
 	"Take your time here and really think this through. " +
 	"When it's genuinely reasoned out, call plan_init and present the plan; I'll accept it or ask for changes.";
+
+export const STACK_HANDOFF_TEXT = "The probe is complete. Begin teaching from the stack map in the selected mode.";
 
 // ─── Practice sessions (owner, 2026-10-04) — marker + ack texts ──────────────
 // Single-sourced here per the marker law: the model-facing text of every

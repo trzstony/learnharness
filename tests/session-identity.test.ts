@@ -9,7 +9,7 @@ import { streamSimple as streamCodex } from "@earendil-works/pi-ai/api/openai-co
 import { APP_IDENTITY, piEngineForSpec, piModels, type PiEngine } from "../src/agent/models.ts";
 import { buildOpenAiCompatibleProvider } from "../src/server/custom-provider.ts";
 import { createPluginWorkerService } from "../src/agent/plugin-workers.ts";
-import { createProberAgent, createTeacherAgent, createPracticeAgent, type AgentBuildOptions } from "../src/agent/teacher-agent.ts";
+import { createProberAgent, createTeacherAgent, type AgentBuildOptions } from "../src/agent/teacher-agent.ts";
 import { streamSideAnswer } from "../src/agent/side-chat.ts";
 import { CLAUDE_CODE_PROVIDER } from "../src/agent/claude-code/constants.ts";
 import { runSubagent } from "../src/agent/subagents/pi-run.ts";
@@ -30,7 +30,6 @@ const openCodeGoRoutes = [
 const factories = [
 	(opts: AgentBuildOptions) => createProberAgent({ chatId: opts.chatId, searchAvailable: () => false } as never, opts),
 	(opts: AgentBuildOptions) => createTeacherAgent(undefined, opts),
-	(opts: AgentBuildOptions) => createPracticeAgent({} as never, opts),
 ];
 
 function recordingEngine() {
@@ -72,7 +71,7 @@ describe("native app and conversation identity", { concurrency: false }, () => {
 		assert.ok(!Object.hasOwn(APP_IDENTITY, "sessionId"));
 	});
 
-	it("reconstructed prober/teacher/practice Agents reuse the exact chat id across tool rounds", async () => {
+	it("reconstructed prober and teacher Agents reuse the exact chat id across tool rounds", async () => {
 		for (const chatId of ["chat_exact_native_123", "chat_independent_456"]) {
 			for (const factory of factories) {
 				const { engine, requests } = recordingEngine();

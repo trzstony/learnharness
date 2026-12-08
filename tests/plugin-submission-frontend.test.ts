@@ -45,7 +45,7 @@ test("no hooks skip history access but retain payload validation, detachment, re
 	await assert.rejects(invalid.prepare({ ...input, extra: true } as PluginSubmission, history), /Unexpected or missing/);
 	assert.equal(historyReads, 0); invalid.refused();
 	const wrongType = runner.begin(target, [], () => true)!;
-	await assert.rejects(wrongType.prepare({ type: "thinking", content: { text: "wrong", images: [] } }, history), /Submission type cannot change/);
+	await assert.rejects(wrongType.prepare({ type: "answer", answer: { images: [] }, thinking: { text: "", images: [] }, readingThinking: { text: "", images: [] } }, history), /Submission type cannot change/);
 	wrongType.refused(); assert.equal(runner.occupied, false);
 });
 
@@ -104,7 +104,7 @@ test("cancel/unregister races ignore hooks that ignore their signal and retain t
 });
 
 test("null cancellation, thrown error, invalid replacement and type changes all fail closed", async () => {
-	for (const [index, intercept] of [() => null, () => { throw new Error("broken"); }, () => ({ ...input, extra: true }), () => ({ type: "thinking", content: { text: "wrong", images: [] } })].entries()) {
+	for (const [index, intercept] of [() => null, () => { throw new Error("broken"); }, () => ({ ...input, extra: true }), () => ({ type: "answer", answer: { images: [] }, thinking: { text: "", images: [] }, readingThinking: { text: "", images: [] } })].entries()) {
 		let later = 0; const runner = new PluginSubmissionRunner();
 		const attempt: SubmissionAttempt = runner.begin(target, [owner(intercept as never), { ...owner(() => { later++; }), pluginId: "later" }], () => true)!;
 		if (index === 0) assert.equal(await attempt.prepare(input, []), null);

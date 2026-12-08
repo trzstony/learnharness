@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { Quote } from "lucide-react";
 import { SelectionToolbarButtons, runSelectionAction, type SelectionAction } from "../components/selection-toolbar.tsx";
+import { createSelectionDemoAction } from "../components/selection-visuals.tsx";
 import type { CapturedSelection } from "../components/selection-text.ts";
 
 const capture = { messageId: "m", range: {} as Range, selector: { text: "x", start: 0, end: 1, prefix: "", suffix: "" } } satisfies CapturedSelection;
@@ -25,6 +26,18 @@ describe("SelectionToolbarButtons", () => {
 		const button = document.querySelector("button")!;
 		assert.equal(button.textContent, "Shorten selection");
 		assert.ok(button.hasAttribute("disabled"));
+	});
+
+	it("shows a labelled demo icon that sends the captured passage", () => {
+		const requests: unknown[][] = [];
+		const demo = createSelectionDemoAction((...args) => requests.push(args));
+		const document = documentFor(<SelectionToolbarButtons capture={capture} actions={[demo]} onDone={() => {}} />);
+		assert.deepEqual([...document.querySelectorAll("button")].map(button => [button.getAttribute("aria-label"), button.textContent]), [
+			["Create an interactive demo of this selection", ""],
+		]);
+		assert.equal(runSelectionAction(demo, capture), true);
+		assert.deepEqual(requests, [["m", "x"]]);
+		assert.equal(runSelectionAction(demo, { ...capture, selector: { ...capture.selector, text: "x".repeat(8_001) } }), false);
 	});
 });
 

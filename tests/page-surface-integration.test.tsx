@@ -3,7 +3,6 @@ import React, { act, type ReactNode } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
-import { Home } from "../components/home.tsx";
 import { DraftShell, NewSession } from "../components/new-session.tsx";
 import { PluginViewScreen } from "../components/plugin-view.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
@@ -18,9 +17,8 @@ import { parseHTML } from "linkedom";
 const draft = <DraftShell busy={false} text="Preserved draft" onChange={() => {}} onSend={() => {}} />;
 type Page = { name: string; path: string; node: ReactNode; floating: boolean; content: string };
 const pages: Page[] = [
-	{ name: "Home graph", path: "/", node: <Home initialConfigured rendering />, floating: true, content: '[data-testid="home-mode-switch"]' },
-	{ name: "Home chains", path: "/", node: <Home initialConfigured rendering={false} />, floating: true, content: '[data-testid="open-chain-table"]' },
-	{ name: "New draft", path: "/chat/new", node: draft, floating: true, content: '[data-testid="composer"]' },
+	{ name: "Home", path: "/", node: <NewSession initialConfigured />, floating: true, content: '[data-testid="composer"]' },
+	{ name: "New draft", path: "/", node: draft, floating: true, content: '[data-testid="composer"]' },
 	{ name: "Plugin view", path: "/plugins/fixture/overview", node: <PluginViewScreen pluginId="fixture" viewId="overview" />, floating: false, content: '[data-page-plugin-input]' },
 	{ name: "Unavailable plugin view", path: "/plugins/fixture/missing", node: <PluginViewScreen pluginId="fixture" viewId="missing" />, floating: false, content: 'a[href="/"]' },
 ];
@@ -100,11 +98,7 @@ for (const page of pages) it(`${page.name}: covers page content but not native c
 	assert.equal(body.style.isolation || "", ""); assert.equal(body.style.transform || "", ""); assert.equal(body.style.zIndex || "", "");
 	assert.doesNotMatch(body.className, /\bisolate\b|\bz-\d+\b|\btransform\b/);
 	assert.doesNotMatch(boundary.stack.className, /\bisolate\b|\bz-\d+\b|\btransform\b/);
-	if (page.name.startsWith("Home")) {
-		assert.equal(body.className, "absolute inset-0");
-		assert.ok(body.querySelector('main.absolute.inset-0'));
-		assert.ok(body.querySelector('[data-testid="home-mode-switch"]'), "graph and composer share coverage");
-	} else if (page.floating) assert.equal(body.className, "relative flex min-h-0 flex-1");
+	if (page.floating) assert.equal(body.className, "relative flex min-h-0 flex-1");
 	else {
 		assert.equal(body.className, "relative flex min-h-0 min-w-0 flex-1 flex-col");
 		const viewport = content.closest("[data-plugin-view-scroll]"); assert.ok(viewport);
@@ -157,7 +151,7 @@ it("plugin loading content is inside the same body boundary while TopBar stays o
 	assert.ok(document.querySelector('header [aria-label="Plugin settings"]'));
 });
 
-it("page boundary expires on exact-path mismatch without disposing preserved plugin DOM", async () => withPage(pages[3]!, async f => {
+it("page boundary expires on exact-path mismatch without disposing preserved plugin DOM", async () => withPage(pages[2]!, async f => {
 	const old = findCurrentSurfaceBoundary(f.document); assert.ok(old);
 	const input = f.document.querySelector<HTMLInputElement>("[data-page-plugin-input]")!;
 	input.value = "Keep the page draft";
@@ -173,7 +167,7 @@ it("page boundary expires on exact-path mismatch without disposing preserved plu
 	assert.notEqual(current.target, old.target);
 }));
 
-it("unregistering an active plugin view keeps its replacement unavailable branch covered by the activation-owned surface", async () => withPage(pages[3]!, async f => {
+it("unregistering an active plugin view keeps its replacement unavailable branch covered by the activation-owned surface", async () => withPage(pages[2]!, async f => {
 	const input = f.document.querySelector<HTMLInputElement>("[data-page-plugin-input]")!;
 	input.value = "Keep until actual unregistration";
 	const handle = await f.open();
@@ -192,7 +186,7 @@ it("unregistering an active plugin view keeps its replacement unavailable branch
 	assert.ok(!back.closest("[inert]"), "closing the surface restores replacement content");
 }));
 
-it("registering a replacement view under an activation-owned surface retains coverage before plugin autofocus", async () => withPage(pages[3]!, async f => {
+it("registering a replacement view under an activation-owned surface retains coverage before plugin autofocus", async () => withPage(pages[2]!, async f => {
 	await f.unregisterView();
 	const handle = await f.open();
 	const overlayInput = f.document.querySelector<HTMLInputElement>('[aria-label="Overlay draft"]'); assert.ok(overlayInput);
@@ -211,51 +205,7 @@ it("registering a replacement view under an activation-owned surface retains cov
 	assert.ok(!input.closest("[inert]"));
 }));
 
-it("a pending NewDraft picker becomes the interactive foreground above a later-opened surface and returns to it on close", async () => withPage({
-	...pages[2]!, node: <NewSession initialConfigured mode="practice" />,
-}, async f => {
-	let resolveGraph!: (response: Response) => void;
-	const graph = new Promise<Response>(resolve => { resolveGraph = resolve; });
-	const originalFetch = globalThis.fetch;
-	let graphRequests = 0;
-	globalThis.fetch = async (url, options) => {
-		if (url === "/api/graph") { graphRequests++; return graph; }
-		if (url === "/api/graph/sources") return Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } });
-		return originalFetch(url, options);
-	};
-	try {
-		const pick = f.document.querySelector<HTMLElement>('[data-testid="practice-props-chip"]'); assert.ok(pick);
-		await act(async () => { pick.dispatchEvent(new window.Event("click", { bubbles: true })); });
-		assert.equal(graphRequests, 1); assert.equal(f.document.querySelector('[data-testid="chain-table-overlay"]'), null);
-		const handle = await f.open();
-		const surface = f.document.querySelector<HTMLElement>("[data-plugin-session-surface]"); assert.ok(surface);
-		const overlayInput = surface.querySelector<HTMLInputElement>('[aria-label="Overlay draft"]'); assert.ok(overlayInput);
-		await act(async () => { resolveGraph(Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} })); });
-		const picker = f.document.querySelector<HTMLElement>('[data-testid="chain-table-overlay"]'); assert.ok(picker);
-		const pointerOwner = picker.closest<HTMLElement>(".pointer-events-auto");
-		assert.ok(pointerOwner, "native picker overrides the surface region's inherited pointer-events:none");
-		assert.equal(pointerOwner.className, "contents pointer-events-auto", "pointer handoff introduces no layout box");
-		assert.ok(pointerOwner.parentElement === findCurrentSurfaceBoundary(f.document)?.stack, "pointer handoff stays inside the shared surface region");
-		const search = picker.querySelector<HTMLInputElement>('[aria-label="Search nodes"]'); assert.ok(search);
-		assert.ok(!picker.closest("[inert]"), "late native picker is not covered as ordinary page content");
-		assert.equal(f.controller.isElementEligible(search), true);
-		assert.ok(f.controller.getTopLayer()?.rootRef.current === picker);
-		assert.ok(surface.closest("[inert]"), "older surface becomes covered rather than claiming native picker input");
-		assert.equal(f.controller.isElementEligible(overlayInput), false);
-		await act(async () => { search.focus(); });
-		assert.ok(f.document.activeElement === search);
-		const close = picker.querySelector<HTMLElement>('[aria-label="Close chains"]'); assert.ok(close);
-		await act(async () => { close.dispatchEvent(new window.Event("click", { bubbles: true })); });
-		assert.equal(f.document.querySelector('[data-testid="chain-table-overlay"]'), null);
-		assert.ok(f.document.querySelector("[data-plugin-session-surface]") === surface);
-		assert.ok(!surface.closest("[inert]"));
-		assert.equal(f.controller.isElementEligible(overlayInput), true);
-		assert.ok(f.controller.getTopLayer()?.rootRef.current === surface);
-		await act(async () => { handle.dispose(); });
-	} finally { globalThis.fetch = originalFetch; }
-}));
-
-it("Activity hide expires the boundary and surfaces; show reconnects without replaying them or resetting native draft DOM", async () => withPage(pages[2]!, async f => {
+it("Activity hide expires the boundary and surfaces; show reconnects without replaying them or resetting native draft DOM", async () => withPage(pages[1]!, async f => {
 	const old = findCurrentSurfaceBoundary(f.document); assert.ok(old);
 	const input = f.document.querySelector<HTMLElement>('[data-testid="composer"] [contenteditable]'); assert.ok(input);
 	const text = input.textContent;

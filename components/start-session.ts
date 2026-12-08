@@ -2,13 +2,11 @@ import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "
 
 interface SessionCreation {
 	title: string;
-	kind?: "practice";
-	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 
 /** Per source-composer instance. Retain a successful creation if storage
  * fails, so an unchanged retry does not create another empty session.
- * Changed text/context/settings is a different start, not a stale title.
+ * Changed text or settings is a different start, not a stale title.
  */
 export class SessionStarter {
 	private created?: { identity: string; id: string };
@@ -23,7 +21,10 @@ export class SessionStarter {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(body),
 			});
-			if (!res.ok) throw new Error(OPENING_PROMPT_FAILURE);
+			if (!res.ok) {
+				const error = await res.json().catch(() => null);
+				throw new Error(typeof error?.error === "string" ? error.error : OPENING_PROMPT_FAILURE);
+			}
 			const result = await res.json() as { id?: unknown };
 			if (typeof result.id !== "string" || !/^[A-Za-z0-9_-]+$/.test(result.id)) throw new Error(OPENING_PROMPT_FAILURE);
 			this.created = { identity, id: result.id };

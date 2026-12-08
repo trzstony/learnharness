@@ -54,6 +54,29 @@ describe("chat store events (S6: the silence law)", () => {
 		off();
 	});
 
+	it("the plan title only changes pending titles and announces the durable update", t => {
+		const pending = chatStore.createStackChat();
+		const renamed = chatStore.createStackChat();
+		const existing = chatStore.createChat("Existing title", undefined, true);
+		const announced: Array<[string, string | undefined]> = [];
+		t.after(subscribe(event => {
+			if (event.type === "chats-changed" && event.chatId) {
+				announced.push([event.chatId, chatStore.getChat(event.chatId)?.title]);
+			}
+		}));
+
+		chatStore.finishPlanTitle(pending.id, "Title from the plan");
+		chatStore.renameChat(renamed.id, "My title");
+		chatStore.finishPlanTitle(renamed.id, "A late generated title");
+		chatStore.finishPlanTitle(existing.id, "A title for an old lesson");
+		chatStore.finishPlanTitle(pending.id, "A repeated result");
+
+		assert.deepEqual(announced, [[pending.id, "Title from the plan"], [renamed.id, "My title"]]);
+		assert.equal(chatStore.getChat(pending.id)?.updatedAt, pending.updatedAt);
+		assert.equal(chatStore.getChat(renamed.id)?.title, "My title");
+		assert.equal(chatStore.getChat(existing.id)?.title, "Existing title");
+	});
+
 	it("content writes are DELIBERATELY silent (the law)", () => {
 		const chat = chatStore.createChat("Silent content fixture");
 		let announces = 0;

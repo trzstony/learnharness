@@ -27,6 +27,7 @@
  * quiet fallback, never a crash.
  */
 
+import { sourceQuestion } from "./stack-source-question.ts";
 import { Value } from "typebox/value";
 import type { TSchema } from "typebox";
 import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
@@ -128,6 +129,7 @@ export function parseQuestionInput(tool: string, input: unknown): QuizToolInput 
 		case "quiz": case "probe": return parseQuizInput(input);
 		case "explain": case "recall": return parseExplainInput(input);
 		case "ask_user_question": return parseAskInput(input);
+		case "propose_sources": return sourceQuestion(input);
 		default: return undefined;
 	}
 }

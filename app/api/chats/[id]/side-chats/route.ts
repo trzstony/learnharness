@@ -4,8 +4,11 @@
  * GET  → { threads, answering }: the session's side threads plus, for each
  *        thread whose answer is still running, the text streamed so far.
  * POST → ask: { threadId, text, quotes? } (follow-up), { anchor, text,
- *        quotes? } (first question at a teacher-prose block), or
+ *        quotes? } (first question at a teacher-prose block),
+ *        { material, text, quotes } (first question in the source reader), or
+ *        { stackNote, conversationId, text, quotes } (first question on a map note), or
  *        { threadId, retry: true } (re-answer a failed last answer).
+ *        Set mode: "youtube" on an ask to find a verified video moment.
  *        Streams NDJSON (src/server/side-chat.ts documents the wire);
  *        refusals are ordinary JSON errors (400/404/409/503).
  *
@@ -19,7 +22,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 	const { id } = await ctx.params;
 	const listed = sideChats.list(id);
 	if (!listed) return Response.json({ error: "Unknown chat" }, { status: 404 });
-	return Response.json(listed);
+	return Response.json(listed, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
@@ -31,5 +34,5 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
 		if (err instanceof SideChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
 	}
-	return sideChats.ask(id, input);
+	return sideChats.ask(id, input, request.signal);
 }

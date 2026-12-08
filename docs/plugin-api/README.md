@@ -32,7 +32,6 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [native-messages](native-messages.md)
 - [phases](phases.md)
 - [plugin-agents](plugin-agents.md)
-- [plugin-problems](plugin-problems.md)
 - [plugin-questions](plugin-questions.md)
 - [plugin-shortcuts](plugin-shortcuts.md)
 - [plugin-submissions](plugin-submissions.md)
@@ -43,6 +42,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [plugins](plugins.md)
 - [question-core](question-core.md)
 - [settings](settings.md)
+- [stacks](stacks.md)
 - [view](view.md)
 
 ## Public types
@@ -57,7 +57,6 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [GraphSnapshot](contracts-graph.md#graphsnapshot) | `contracts-graph` |
 | [JsonValue](plugin-questions.md#jsonvalue) | `plugin-questions` |
 | [ModelCatalogResponse](contracts-models.md#modelcatalogresponse) | `contracts-models` |
-| [NativePluginProblemDefinition](plugin-problems.md#nativepluginproblemdefinition) | `plugin-problems` |
 | [NotesSource](contracts-graph.md#notessource) | `contracts-graph` |
 | [PluginAction](plugins.md#pluginaction) | `plugins` |
 | [PluginActionContext](plugins.md#pluginactioncontext) | `plugins` |
@@ -110,20 +109,6 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginNotification](plugins.md#pluginnotification) | `plugins` |
 | [PluginPageActionContext](plugins.md#pluginpageactioncontext) | `plugins` |
 | [PluginPendingInput](plugin-agents.md#pluginpendinginput) | `plugin-agents` |
-| [PluginProblemEditorHandle](plugin-problems.md#pluginproblemeditorhandle) | `plugin-problems` |
-| [PluginProblemEditorProps](plugin-problems.md#pluginproblemeditorprops) | `plugin-problems` |
-| [PluginProblemInput](plugin-problems.md#pluginprobleminput) | `plugin-problems` |
-| [PluginProblemMountContext](plugin-problems.md#pluginproblemmountcontext) | `plugin-problems` |
-| [PluginProblemProcessingContext](plugin-problems.md#pluginproblemprocessingcontext) | `plugin-problems` |
-| [PluginProblemProcessingOutcome](plugin-problems.md#pluginproblemprocessingoutcome) | `plugin-problems` |
-| [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer) | `plugin-problems` |
-| [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot) | `plugin-problems` |
-| [PluginProblemSubmission](plugin-problems.md#pluginproblemsubmission) | `plugin-problems` |
-| [PluginProblemSubmissionImages](plugin-submissions.md#pluginproblemsubmissionimages) | `plugin-submissions` |
-| [PluginProblemSubmissionState](plugin-problems.md#pluginproblemsubmissionstate) | `plugin-problems` |
-| [PluginProblemSubmissionValidationContext](plugin-problems.md#pluginproblemsubmissionvalidationcontext) | `plugin-problems` |
-| [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition) | `plugin-problems` |
-| [PluginProblemValidationContext](plugin-problems.md#pluginproblemvalidationcontext) | `plugin-problems` |
 | [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread) | `plugin-questions` |
 | [PluginQuestionAnswer](plugin-questions.md#pluginquestionanswer) | `plugin-questions` |
 | [PluginQuestionAnswerState](plugin-questions.md#pluginquestionanswerstate) | `plugin-questions` |
@@ -234,7 +219,6 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [EditorState](plugin-view-context.md#editorstate) — `plugin-view-context`
 - [Immutable](plugin-view-context.md#immutable) — `plugin-view-context`
 - [ImmutableJson](plugin-view-context.md#immutablejson) — `plugin-view-context`
-- [ProblemInput](plugin-view-context.md#probleminput) — `plugin-view-context`
 - [QuestionInput](plugin-view-context.md#questioninput) — `plugin-view-context`
 - [Target](plugin-view-context.md#target) — `plugin-view-context`
 - [ClientQuestion](question-core.md#clientquestion) — `question-core`
@@ -249,6 +233,7 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [MODEL_SLOTS](settings.md#model_slots) — `settings`
 - [ModelSlot](settings.md#modelslot) — `settings`
 - [ModelSlotName](settings.md#modelslotname) — `settings`
+- [StackMode](stacks.md#stackmode) — `stacks`
 - [LhViewMessage](view.md#lhviewmessage) — `view`
 - [LhViewPart](view.md#lhviewpart) — `view`
 
@@ -256,4 +241,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **140 public types**, **57 supporting declarations**, **894 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **125 public types**, **57 supporting declarations**, **803 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

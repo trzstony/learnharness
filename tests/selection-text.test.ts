@@ -87,4 +87,13 @@ describe("rawRangeFor / chunkPoint", () => {
 	it("returns null when the quote is gone", () => {
 		assert.equal(rawRangeFor("nothing here", { text: "beta", start: 0, end: 4, prefix: "", suffix: "" }), null);
 	});
+
+	it("uses verified offsets to distinguish identical selections in the same source", () => {
+		const text = "left word right | left word right";
+		const start = text.lastIndexOf("word");
+		const selector = { text: "word", start, end: start + 4, prefix: "left ", suffix: " right" };
+		assert.equal(rawRangeFor(text, selector), null);
+		assert.deepEqual(rawRangeFor(text, selector, true), { start, end: start + 4 });
+		assert.equal(rawRangeFor("x " + text, selector, true), null);
+	});
 });

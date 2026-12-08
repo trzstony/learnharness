@@ -16,8 +16,6 @@ import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } 
 export type * from "./plugin-workers.ts";
 import type { PluginQuestionRenderer, PluginQuestionTypeDefinition } from "./plugin-questions.ts";
 export type * from "./plugin-questions.ts";
-import type { PluginProblemTypeDefinition, PluginProblemRenderer } from "./plugin-problems.ts";
-export type * from "./plugin-problems.ts";
 import type { PluginSubmissionInterceptor } from "./plugin-submissions.ts";
 export type * from "./plugin-submissions.ts";
 
@@ -169,10 +167,7 @@ export interface PluginBackendContext {
 	 * plugin validation/grading. Invalid/duplicate definitions throw; returned
 	 * unregister removes availability and aborts this definition's scope. */
 	registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): () => void;
-	/** Register alternative practice poses sharing the native active-problem/conclude
-	 * lifecycle. Invalid/duplicate definitions throw; returned unregister removes
-	 * availability and aborts this definition's scope, not saved history. */
-	registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
+
 	/** Register a named operation for this plugin's frontend call bridge. Inputs and
 	 * results must be JSON-compatible; validate input in the handler. Invalid or
 	 * duplicate names throw. Returns unregister; this is not an arbitrary HTTP API. */
@@ -321,10 +316,6 @@ export interface PluginFrontendContext {
 	 * must match saved/live questions; invalid/duplicate registrations throw.
 	 * Returns unregister; host question identity/acceptance remains authoritative. */
 	registerQuestionRenderer(renderer: PluginQuestionRenderer): () => void;
-	/** Register owner-scoped practice submission presentation for supported contract
-	 * versions. Invalid/duplicate registrations throw. Returns unregister; does not
-	 * pose, process or conclude a problem by rendering it. */
-	registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
 	/** Invoke this plugin's named backend operation with JSON-compatible input and
 	 * resolve its result. Rejects on serialization, transport, backend or activation
 	 * failure. T is a caller annotation, not runtime validation; no caller signal or

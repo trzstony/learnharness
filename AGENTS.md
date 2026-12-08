@@ -8,8 +8,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# No guessing
+# Working with the user
 
-All design authority belongs to the human. **Never guess a design or implementation decision.** If anything is ambiguous — naming, behavior, data shapes, UX, defaults, scope boundaries, prompt wording — STOP and ask with the ask-user-question tool before proceeding. If you are "a little unsure," you are unsure: ask. A wrong guess is far more expensive than a question. Ask early, ask specific, one question per call.
+Investigate the request, follow established project conventions, and carry routine, reversible decisions through implementation and verification. The user's request authorizes that work. Mention consequential assumptions when reporting the result.
 
-Concretely: first investigate and plan rigorously (asking the user design questions along the way), get the plan approved by the user, and only then implement. Implementation should be mechanical execution of an approved plan — not interpretation.
+Ask a focused question when the available evidence leaves materially different user-facing outcomes, before destructive changes the user has not authorized, or when the user explicitly asks to approve a design first.

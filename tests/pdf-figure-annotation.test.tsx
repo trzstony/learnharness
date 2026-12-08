@@ -396,6 +396,23 @@ describe("visual with a PDF page: dispatch", () => {
 // ─── 4. the maker in PDF mode ────────────────────────────────────────────────
 
 describe("visual maker with a PDF page (fake model + fake source)", () => {
+	it("delivers a snapshot-only PDF crop as the original image", async () => {
+		const { source } = await fakeSource();
+		const headless = fakeHeadless();
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30" viewBox="0 0 40 30"><image href="${LEARNER_IMAGE_HREF}" x="0" y="0" width="40" height="30"/></svg>`;
+		const { engine, requests } = scripted([
+			fauxAssistantMessage([fauxToolCall("crop_page", { x: 40, y: 30, width: 40, height: 30 }, { id: "crop" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("write_svg", { svg }, { id: "write" }), fauxToolCall("render_svg", {}, { id: "render" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Original figure crop.")]),
+		]);
+		const result = await runVisualMaker({ brief: "Snapshot only of the red block figure.", pdf: source }, { engine, headless });
+		assert.match(text(requests[0]!), /place only the original image/);
+		assert.equal(result.svg, svg);
+		const crop = source.imageFor(result.image!.snapshotId)!;
+		assert.deepEqual(crop.crop, { x: 0.5, y: 0.5, width: 0.5, height: 0.5 });
+		assert.equal(headless.svgCalls[0], svg.replace(LEARNER_IMAGE_HREF, `data:${crop.mimeType};base64,${crop.data}`));
+	});
+
 	it("shows the page, crops the figure, and annotates the crop", async () => {
 		const { source, crops } = await fakeSource();
 		const headless = fakeHeadless();
@@ -410,7 +427,7 @@ describe("visual maker with a PDF page (fake model + fake source)", () => {
 		const result = await runVisualMaker({ brief: "The red block. Circle it.", pdf: source }, { engine, headless });
 
 		assert.match(text(requests[0]!), /FINDING THE FIGURE ON A PDF PAGE/, "the PDF doctrine joins the system prompt");
-		assert.match(text(requests[0]!), /ANNOTATING THE LEARNER'S IMAGE/);
+		assert.match(text(requests[0]!), /LEARNER SOURCE IMAGE/);
 		assert.match(text(requests[0]!), /Page 3 of the learner's PDF follows: 80×60 px/);
 		assert.ok(JSON.stringify(requests[0]).includes('"crop_page"'), "crop_page is declared");
 		assert.equal(images(requests[0]!).length, 1, "the maker sees the page up front");
@@ -449,7 +466,7 @@ describe("visual maker with a PDF page (fake model + fake source)", () => {
 		assert.deepEqual(feedback.map((message) => message.toolCallId), ["superseded", "active", "invalid"]);
 		const texts = feedback.map((message) => message.content.map((part) => part.type === "text" ? part.text : "").join("\n"));
 		assert.match(texts[0]!, /Cropped: 30×30 px — superseded .* preview is not shown; do not annotate it\./);
-		assert.match(texts[1]!, /Cropped: 40×35 px — the crop follows .* It is now the picture you annotate/);
+		assert.match(texts[1]!, /Cropped: 40×35 px — the crop follows .* It is now the picture you display/);
 		assert.match(texts[2]!, /ERROR: crop failed/);
 		assert.equal(crops.length, 2);
 		const [, , finalCrop] = [...made.values()];
@@ -601,7 +618,7 @@ describe("visual job runner with a PDF page", () => {
 		assert.ok(isRed(crop.at(10, 10)) && isRed(crop.at(crop.width - 10, crop.height - 10)), "the stored crop is the red quarter");
 		assert.ok(Math.max(crop.width, crop.height) <= 1600);
 		assert.equal(steers.length, 1);
-		assert.match(steers[0]!.content as string, /^The annotated image is drawn, verified by inspection/);
+		assert.match(steers[0]!.content as string, /^The source figure is captured and rendered in the lesson/);
 	});
 
 	it("cancelling a visual job before crop dispatch prevents another request, saving or delivery", async () => {

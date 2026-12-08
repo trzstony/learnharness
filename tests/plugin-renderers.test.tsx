@@ -190,7 +190,7 @@ describe("native tool renderer dispatch", () => {
 
 	it("reserves only real built-in presentation and keeps those cards/hidden plans authoritative", async () => {
 		const names = reservedToolRendererNames();
-		for (const name of ["read", "research", "quiz", "probe", "problem", "conclude", "plan_init"]) assert.ok(names.includes(name), name);
+		for (const name of ["read", "research", "quiz", "probe", "propose_sources", "plan_init"]) assert.ok(names.includes(name), name);
 		for (const name of ["web_search", "web_fetch", "pdf_info", "pdf_extract", "write_svg"]) assert.ok(!names.includes(name), name);
 		let pluginMounts = 0;
 		const h = await harness({ activate(ctx) {

@@ -13,7 +13,7 @@ if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executa
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-coding-browser-"));
 const html = `<!doctype html><html><head><link rel="stylesheet" href="/styles.css"><style>:root{--font-ui:ui-monospace,SFMono-Regular,monospace;--foreground:#e6e6e6;--muted-foreground:#8d8d8d}body{margin:30px;background:#141414;color:var(--foreground);font-family:var(--font-ui)}#editor,#answered-card{max-width:800px;margin-bottom:20px}#answered-heading,.practice-heading{display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:8px}#answered-header{display:inline-flex}#thinking{margin-top:8px;border-left:2px solid #434343;padding-left:14px;font-size:11px}#native-why{margin-top:8px}.native-why{padding:0;border:0;background:transparent;font-family:inherit;font-size:11px;line-height:1.4;font-weight:500;color:var(--muted-foreground);transition:color 150ms}.native-why:hover{color:var(--foreground)}</style></head><body><div id="editor"></div><section id="answered-card"><div id="answered-heading"><span>Coding question</span><span id="answered-header"></span></div><div id="answered"></div><div id="thinking">YOUR THINKING</div><div id="answered-footer"></div></section><div id="practice-history"></div><div id="native-why"><button class="native-why">Why</button></div><script type="module">
 import {activate} from '/main.js';
-let renderer,problemRenderer,activeBadges=0,activeMarkdown=0,activeQuestions=0;
+let renderer,activeBadges=0,activeMarkdown=0,activeQuestions=0;
 window.markdownMounts=[];window.questionMounts=[];
 Object.defineProperty(window,'activeBadgeCount',{get:()=>activeBadges});
 // Track lazy solution widgets separately from always-visible saved prompts.
@@ -38,31 +38,21 @@ const ui={mountBadge(container,props,{signal}){
  return {update,dispose};
 }};
 const cleanup = activate({ui,
- registerQuestionRenderer(value){renderer=value;return ()=>{if(!window.host.practice)window.host.unmount();renderer=null}},
- registerProblemRenderer(value){problemRenderer=value;return ()=>{if(window.host.practice)window.host.unmount();problemRenderer=null}}
+ registerQuestionRenderer(value){renderer=value;return ()=>{window.host.unmount();renderer=null}},
 });
-window.host={answer:{status:'empty'},active:true,publications:[],handle:null,controller:null,submits:0,reserved:[],records:[],
-mount({language='python',starterCode,modelSolution,answer={status:'empty'},practice=false}={}){
- this.unmount();this.practice=practice;this.answer=answer;this.active=true;this.publications=[];this.controller=new AbortController();
+window.host={answer:{status:'empty'},active:true,publications:[],handle:null,controller:null,submits:0,reserved:[],
+mount({language='python',starterCode,modelSolution,answer={status:'empty'}}={}){
+ this.unmount();this.answer=answer;this.active=true;this.publications=[];this.controller=new AbortController();
  const payload={language,...(starterCode===undefined?{}:{starterCode})};
- const input=practice?{statement:'Saved practice statement',mode:'composition',modelSolution,payload}:{question:'Test question',type:'predict',nodeId:'fixture',payload:{...payload,...(modelSolution===undefined?{}:{modelSolution})}};
+ const input={question:'Test question',type:'predict',nodeId:'fixture',payload:{...payload,...(modelSolution===undefined?{}:{modelSolution})}};
  const props={input,chatId:'fixture',contractVersion:1,signal:this.controller.signal,active:true,
- ...(practice?{problemId:'practice-fixture',submission:answer}:{questionId:'question-'+Math.random(),variant:'teach',answer}),
+ questionId:'question-'+Math.random(),variant:'teach',answer,
  onChange:state=>{this.answer=state;this.publications.push(state);if(this.handle)this.update(state,this.active)}};
- this.props=props;this.handle=practice?problemRenderer.mountSubmissionEditor(document.querySelector('#editor'),props):renderer.mountAnswerEditor(document.querySelector('#editor'),props);this.update();return this.answer;
-},update(answer=this.answer,active=this.active){this.answer=answer;this.active=active;this.handle.update(this.practice?{submission:answer,active}:{answer,active})},
+ this.props=props;this.handle=renderer.mountAnswerEditor(document.querySelector('#editor'),props);this.update();return this.answer;
+},update(answer=this.answer,active=this.active){this.answer=answer;this.active=active;this.handle.update({answer,active})},
 unmount(){this.controller?.abort();this.handle?.dispose();this.handle?.dispose();this.handle=null},
 showAnswered(code,language='python',grading,withHeader=true,modelSolution,withFooter=true){this.answeredCleanup?.();this.answeredController?.abort();this.answeredController=new AbortController();this.answeredCleanup=renderer.mountAnswered(document.querySelector('#answered'),{...this.props,input:{...this.props.input,payload:{language,...(modelSolution===undefined?{}:{modelSolution})}},signal:this.answeredController.signal,answer:code,...(withHeader?{headerContainer:document.querySelector('#answered-header')}:{}),...(withFooter?{footerContainer:document.querySelector('#answered-footer')}:{}),...(grading===undefined?{}:{grading})})},
-addSubmitted(submission,processing,withHeader=true,withFooter=true){
- const root=document.createElement('section');root.id='practice-'+this.records.length;
- const heading=document.createElement('div');heading.className='practice-heading';heading.textContent='Coding problem';
- const header=document.createElement('span'),body=document.createElement('div'),thinking=document.createElement('div'),footer=document.createElement('div');
- body.dataset.submissionBody='';thinking.dataset.submissionThinking='';thinking.textContent='YOUR THINKING: captured separately';footer.dataset.submissionFooter='';heading.append(header);root.append(heading,body,thinking,footer);document.querySelector('#practice-history').append(root);
- const controller=new AbortController();const {input,chatId,problemId,contractVersion}=this.props;
- const dispose=problemRenderer.mountSubmitted(body,Object.freeze({input,chatId,problemId,contractVersion,signal:controller.signal,submission,...(processing===undefined?{}:{processing}),...(withHeader?{headerContainer:header}:{}),...(withFooter?{footerContainer:footer}:{})}));
- this.records.push({root,controller,dispose});return root.id;
-},
-disable(){cleanup();this.answeredCleanup?.();this.answeredController?.abort();for(const record of this.records){record.controller.abort();record.dispose?.();record.root.remove()}}};
+disable(){cleanup();this.answeredCleanup?.();this.answeredController?.abort()}};
 document.addEventListener('keydown',event=>{
  const h=window.host;if(!h.active||!h.handle||!document.querySelector('#editor').contains(event.target)||event.isComposing||event.keyCode===229)return;
  if((event.metaKey||event.ctrlKey)&&event.key==='Enter'){event.preventDefault();event.stopImmediatePropagation();h.submits++;return}
@@ -483,69 +473,7 @@ try {
   });
   await new Promise(resolve=>setTimeout(resolve,450));
   assert.equal(await page.$eval('#editor',node=>node.textContent),'diagnostics-unmounted','Pending lint timers cannot resurrect an unmounted editor');
-  // Exercise the practice adapter with genuine public problem props (no question
-  // identity/answer), retained edits, independent saved attempts and observations.
-  const privateSolution='PRIVATE_COMMITTED_PRACTICE_SOLUTION';
-  const wrongCode='  function square(x) { return x; }  \n\n';
-  const revisedCode='  function square(x) { return x * x; }  \n\n';
-  await page.evaluate(({modelSolution,code})=>{
-    const h=window.host;h.answeredCleanup?.();h.answeredController?.abort();document.querySelector('#answered-card').hidden=true;
-    document.querySelector('#editor').textContent='';h.mount({practice:true,language:'JavaScript',starterCode:code,modelSolution});
-    window.practiceEditor=document.querySelector('#editor .cm-editor');
-  },{modelSolution:privateSolution,code:wrongCode});
-  assert.deepEqual(await state(),{status:'ready',value:wrongCode});
-  assert.deepEqual(await page.evaluate(()=>['questionId','answer','variant'].map(key=>key in window.host.props)),[false,false,false]);
-  await fillCode(' \t\n');
-  assert.deepEqual(await state(),{status:'unready',value:' \t\n'});
-  await fillCode(wrongCode);
-  await page.keyboard.press('End');await page.keyboard.press('Enter');
-  assert.equal((await state()).value,wrongCode+'\n','Practice Enter remains a code newline');
-  await fillCode(wrongCode);
-  assert.equal(await page.evaluate(()=>window.host.handle.handleKeyDown('Escape')),'pass','Practice Escape is left to the host field-navigation layer');
-  const practiceFailed={status:'failed',exitCode:1,stdout:'',stderr:'Expected 9, received <script>literal</script>\n',stdoutTruncated:false,stderrTruncated:false};
-  await page.evaluate(result=>{const h=window.host;h.update(undefined,false);h.addSubmitted(h.answer.value,{result})},practiceFailed);
-  assert.equal(await page.$eval('#editor .cm-content',node=>node.contentEditable),'false');
-  assert.deepEqual(await state(),{status:'ready',value:wrongCode});
-  assert.equal(await page.$eval('#practice-0 .practice-heading',node=>node.textContent),'Coding problemTests failed');
-  assert.equal(await page.$$eval('#practice-0 .lh-coding-model-solution, #practice-0 .lh-coding-prompt',nodes=>nodes.length),0,'A practice attempt neither duplicates the statement nor reveals the committed solution');
-  assert.equal(await page.evaluate(()=>window.activeMarkdownCount),0);
-  assert.equal(await page.evaluate(()=>window.activeQuestionCount),0);
-  assert.equal(await page.$$eval('#practice-history [contenteditable="true"]',nodes=>nodes.length),0,'Saved attempts are read-only');
-  assert.equal(await page.$eval('#practice-0 [data-submission-footer] > .lh-coding-test-result button',node=>node.textContent),'Test output');
-  const practiceOrder=await page.$eval('#practice-0',root=>{
-    const code=root.querySelector('.lh-coding-question'),thinking=root.querySelector('[data-submission-thinking]'),output=root.querySelector('.lh-coding-test-result');
-    const before=(a,b)=>!!(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING);
-    return[before(code,thinking),before(thinking,output)];
-  });
-  assert.deepEqual(practiceOrder,[true,true]);
-  await page.click('#practice-0 button');
-  assert.equal(await page.$eval('#practice-0 pre',node=>node.textContent),practiceFailed.stderr);
-  assert.equal(await page.$$eval('#practice-0 script',nodes=>nodes.length),0);
-  await page.evaluate(()=>window.host.update(undefined,true));
-  assert.equal(await page.evaluate(()=>document.querySelector('#editor .cm-editor')===window.practiceEditor),true,'Busy/accepted cycles retain the practice editor generation');
-  await fillCode(revisedCode);
-  const practicePassed={status:'passed',exitCode:0,stdout:'Observed tests passed\n',stderr:'',stdoutTruncated:false,stderrTruncated:false};
-  await page.evaluate(result=>{const h=window.host;h.update(undefined,false);h.addSubmitted(h.answer.value,{result});h.update(undefined,true)},practicePassed);
-  assert.deepEqual(await state(),{status:'ready',value:revisedCode});
-  assert.equal(await page.$eval('#practice-1 .practice-heading',node=>node.textContent),'Coding problemTests passed');
-  assert.equal(await page.$$eval('#practice-0 .cm-line',nodes=>nodes.map(node=>node.textContent).join('\n')),wrongCode,'Later revisions do not rewrite earlier accepted attempts');
-  assert.equal(await page.$$eval('#practice-1 .cm-line',nodes=>nodes.map(node=>node.textContent).join('\n')),revisedCode);
-  assert.equal(await page.$eval('#practice-0 button',node=>node.getAttribute('aria-expanded')),'true');
-  assert.equal(await page.$eval('#practice-1 button',node=>node.getAttribute('aria-expanded')),'false','Attempt disclosures are independent');
-  await page.evaluate(()=>window.host.addSubmitted('saved code',{error:'Fixture workspace failure'}));
-  assert.equal(await page.$eval('#practice-2 .practice-heading',node=>node.textContent),'Coding problemCould not run tests');
-  await page.click('#practice-2 button');
-  assert.match(await page.$eval('#practice-2 [data-submission-footer]',node=>node.textContent),/Fixture workspace failure/);
-  await page.evaluate(()=>window.host.addSubmitted('historical unprocessed code'));
-  assert.equal(await page.$$eval('#practice-3 [data-fixture-badge], #practice-3 button',nodes=>nodes.length),0,'Historical observations are not fabricated');
-  await page.evaluate(result=>window.host.addSubmitted('older-host code',{result},false,false),practicePassed);
-  assert.equal(await page.$$eval('#practice-4 [data-submission-body] .lh-coding-test-output, #practice-4 [data-submission-body] [data-fixture-badge]',nodes=>nodes.length),2,'Older hosts keep readable body fallbacks without querying host DOM');
-  assert.doesNotMatch(await page.$eval('#practice-history',node=>node.textContent),new RegExp(privateSolution));
-  await page.screenshot({path:path.join(evidence,'practice-multiple-submissions.png')});
-  await page.evaluate(()=>window.host.records[0].controller.abort());
-  assert.equal(await page.$$eval('#practice-0 .cm-editor, #practice-0 .lh-coding-test-result, #practice-0 [data-fixture-badge]',nodes=>nodes.length),0);
-  assert.equal(await page.$$eval('#practice-1 .cm-editor, #practice-1 [data-fixture-badge]',nodes=>nodes.length),2,'Aborting an old attempt does not dispose its successor');
-  await page.evaluate(()=>{window.host.mount({practice:true,language:'C++',starterCode:'int main() {}',modelSolution:'Hidden solution'});window.host.disable()});
+  await page.evaluate(()=>{window.host.mount({language:'C++',starterCode:'int main() {}'});window.host.disable()});
   await page.waitForNetworkIdle();
   assert.equal(await page.$$eval('.cm-editor',nodes=>nodes.length),0);
   assert.equal(await page.evaluate(()=>window.activeBadgeCount),0);
@@ -553,8 +481,8 @@ try {
   assert.equal(await page.evaluate(()=>window.activeQuestionCount),0,'Plugin unload disposes the saved question');
   assert.ok(requests.every(url=>url.startsWith(base + '/') || url.startsWith('data:image/svg+xml,')),"Only local assets and inline CodeMirror diagnostic SVGs may load");
   assert.deepEqual(errors,[]);
-  fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({passed:true,requests,errors,diagnosticLanguages:diagnosticExamples.map(([name])=>name),diagnosticDelay,practice:{controlledProps:true,retainedEditor:true,multipleAttempts:true,observationsOnly:true,hiddenSolution:true,footerOrder:practiceOrder,bodyFallback:true,abortIsolation:true},disclosures:{transcriptOrder:['question','code','thinking','test-output','model-solution'],whyTypography:true,textOnlyHover:true,silentOutputHidden:true,modelSolutionHelper:'public Markdown spy; real renderer covered by host integration test',independentToggles:true,abortCleanup:true}},null,2));
-  console.log(`PASS: built editor, whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, test-result badges/output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, practice adapter/retained editor/multiple attempts/hidden solution/footer observations, late-load/unload/abort cleanup. Evidence: ${evidence}`);
+  fs.writeFileSync(path.join(evidence,'result.json'),JSON.stringify({passed:true,requests,errors,diagnosticLanguages:diagnosticExamples.map(([name])=>name),diagnosticDelay,disclosures:{transcriptOrder:['question','code','thinking','test-output','model-solution'],whyTypography:true,textOnlyHover:true,silentOutputHidden:true,modelSolutionHelper:'public Markdown spy; real renderer covered by host integration test',independentToggles:true,abortCleanup:true}},null,2));
+  console.log(`PASS: built editor, whitespace, highlighting, readiness, keyboard/history, controlled selection/fold, plain fallback, saved read-only code, nine-language diagnostics/hover/debounce/advisory submission, test-result badges/output/history, quiet Why-matched controls, saved-question/code/thinking/output/model-solution order, silent output hiding, lazy exact model-solution Markdown, independent toggles, late-load/unload/abort cleanup. Evidence: ${evidence}`);
 } finally {
   if(browser)await browser.close();
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

@@ -15,7 +15,6 @@ function render(props: Partial<Parameters<typeof KnowledgeSummary>[0]> = {}) {
 			propositions: 12,
 			chains: 5,
 			teachSessions: 3,
-			practiceSessions: 2,
 			importedNotes: 4,
 			...props,
 		}),
@@ -25,7 +24,7 @@ function render(props: Partial<Parameters<typeof KnowledgeSummary>[0]> = {}) {
 describe("KnowledgeSummary — the quiet home summary (2026-10-06)", () => {
 	it("every count on its OWN line — no dot separators (owner refinement, same day)", () => {
 		const html = render();
-		for (const line of ["12 propositions", "5 chains", "3 teaching sessions", "2 practice sessions", "4 imported notes"]) {
+		for (const line of ["12 propositions", "5 chains", "3 teaching sessions", "4 imported notes"]) {
 			const i = html.indexOf(line);
 			assert.ok(i !== -1, `${line} renders`);
 			// own-line: the count is its own text node — the char after the
@@ -47,11 +46,10 @@ describe("KnowledgeSummary — the quiet home summary (2026-10-06)", () => {
 	});
 
 	it("singularizes: one of each reads as single, not '1 sessions'", () => {
-		const html = render({ propositions: 1, chains: 1, teachSessions: 1, practiceSessions: 1, importedNotes: 1 });
+		const html = render({ propositions: 1, chains: 1, teachSessions: 1, importedNotes: 1 });
 		assert.ok(html.includes("1 proposition"));
 		assert.ok(html.includes("1 chain"));
 		assert.ok(html.includes("1 teaching session"));
-		assert.ok(html.includes("1 practice session"));
 		assert.ok(html.includes("1 imported note"));
 	});
 
@@ -63,7 +61,7 @@ describe("KnowledgeSummary — the quiet home summary (2026-10-06)", () => {
 	});
 
 	it("the empty knowledge base points to sessions and path attachments, without dropping statistics", () => {
-		const html = render({ propositions: 0, chains: 0, teachSessions: 0, practiceSessions: 0, importedNotes: 0 });
+		const html = render({ propositions: 0, chains: 0, teachSessions: 0, importedNotes: 0 });
 		assert.ok(html.includes("<p>Start a session to begin learning.</p>"));
 		assert.ok(html.includes("Attach your material with the paperclip or drag and drop.</p>"));
 		assert.ok(html.includes("0 propositions") && html.includes("0 imported notes"));

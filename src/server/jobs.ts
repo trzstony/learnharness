@@ -61,6 +61,7 @@ import {
 	buildAbortSteer,
 	buildJobFailureSteer,
 	buildSubagentSteer,
+	isSelectionVisualJob,
 	isSubagentFailure,
 	steerDelivered,
 	type JobRecord,
@@ -269,7 +270,7 @@ function handOffEligible(chatId: string, agent: Agent): void {
 	// remain deliverable, including the first poll of an answer run.
 	if (automaticFollowUpAllowed(chatId, agent) && queue && queue.length > 0) {
 		for (const entry of queue) {
-			if (!entry.waking && !entry.deferred && entry.handedTo !== agent && entry.steer.customType !== "probe-handoff") {
+			if (!entry.waking && !entry.deferred && entry.handedTo !== agent && entry.steer.customType !== "probe-handoff" && !isStackWake(entry.steer)) {
 				agent.steer(entry.steer);
 				entry.handedTo = agent;
 			}
@@ -454,13 +455,26 @@ export function abortJob(jobId: string): AbortOutcome {
 
 	stores.jobStore.updateJob(jobId, {
 		status: "error", error: "Aborted by learner", activity: "aborted",
-		delivery: { kind: "abort", status: "pending" },
+		...(isSelectionVisualJob(job) ? {} : { delivery: { kind: "abort", status: "pending" } }),
 	});
 	fireJobAbort(jobId);
+	if (isSelectionVisualJob(job)) return { ok: true };
 	void deliverJobResult(buildAbortSteer(job)).catch(() => {
 		/* The saved pending abort notice remains owned by the session. */
 	});
 	return { ok: true };
+}
+
+export function deleteMaterialDemo(chatId: string, jobId: string): Response {
+	const job = stores.jobStore.getJob(jobId);
+	if (!job || job.chatId !== chatId || job.kind !== "demo" || !job.selectionSourceMaterialId) {
+		return Response.json({ error: "Material demo not found." }, { status: 404 });
+	}
+	if (!job.materialDemoDeleted) {
+		if (job.status === "running") abortJob(job.id);
+		stores.jobStore.updateJob(job.id, { materialDemoDeleted: true, result: undefined });
+	}
+	return new Response(null, { status: 204 });
 }
 
 function chatIdOf(steer: SteerMessage): string {
@@ -569,8 +583,9 @@ async function pump(chatId: string): Promise<void> {
 			// A live run may have delivered some markers while the gates were
 			// closed — re-check: only still-missing markers ride the wake.
 			noteSteersDurable(chatId, fresh.messages);
-			const fire = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
-			if (fire.length === 0) return;
+			const openingReceived = fresh.messages.some(message => message.role === "user");
+			const fire = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && !entry.handedTo && (openingReceived || !isStackWake(entry.steer)));
+			if (fire.length === 0) { parked = true; return; }
 
 			// THE DISMISSAL PAUSE (owner design 2026-10-03, "A2"): the record
 			// ends in a user dismissal — the session waits for the USER. Hold
@@ -682,7 +697,7 @@ function normalizeLegacyResult(job: JobRecord): JobRecord {
 	const failed = isSubagentFailure(job.kind, job.result as never);
 	return stores.jobStore.updateJob(job.id, {
 		status: failed ? "error" : "done", activity: failed ? "failed" : "finished",
-		delivery: { kind: "result", status: "pending" },
+		...(isSelectionVisualJob(job) ? {} : { delivery: { kind: "result", status: "pending" } }),
 	}) ?? job;
 }
 
@@ -700,6 +715,10 @@ function restorePendingDeliveries(chatId: string): void {
 		if (stored.kind === "plugin" && live && !(state().queues.get(chatId) ?? []).some((entry) => jobIdOf(entry.steer) === stored.id)) continue;
 		const job = live ? stored : normalizeLegacyResult(stored);
 		if (job.delivery?.status !== "pending") continue;
+		if (job.kind === "source-scout" && job.delivery.kind === "result" && job.result && !isSubagentFailure(job.kind, job.result)) {
+			finalizeJob(job.id);
+			continue;
+		}
 		const steer = job.delivery.kind === "abort" ? buildAbortSteer(job)
 			: job.delivery.kind === "failure" ? buildJobFailureSteer(job, job.error ?? "Background job recovery or delivery failed")
 			: job.result ? buildSubagentSteer(job, job.result as never) : undefined;
@@ -716,6 +735,11 @@ function restorePendingDeliveries(chatId: string): void {
  * the learner may take arbitrarily long to answer, and that is correct —
  * the steer fires right after their answer turn completes.
  */
+function isStackWake(steer: SteerMessage): boolean {
+	const kind = (steer.details as { kind?: string } | undefined)?.kind;
+	return kind === "stack-build" || kind === "source-scout";
+}
+
 async function waitForIdle(chatId: string): Promise<void> {
 	for (;;) {
 		const record = stores.chatStore.getChat(chatId);
@@ -796,5 +820,5 @@ export function recoverStaleJobs(): void {
 /** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
 export function listJobs(chatId: string): JobRecord[] {
 	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
-	return stores.jobStore.listJobs(chatId);
+	return stores.jobStore.listJobs(chatId).filter(job => !job.materialDemoDeleted);
 }

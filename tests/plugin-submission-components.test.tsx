@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { SubmittedImages } from "../components/submitted-images.tsx";
 import { ThinkingBlock } from "../components/thinking-block.tsx";
-import { ThinkingCard } from "../components/practice-cards.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { ChatSessionComposer, enterAction } from "../components/composer.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
@@ -25,10 +24,9 @@ test("submitted images use explicit bytes, prose-sized previews, and no extra to
 	assert.equal(renderToStaticMarkup(<SubmittedImages />), "");
 });
 
-test("image-only practice thinking, question thinking, reading and answer containers remain visible at full pixel opacity", () => {
+test("image-only question thinking, reading and answer containers remain visible at full pixel opacity", () => {
 	const thinking = renderToStaticMarkup(<ThinkingBlock text="" images={[image]} />);
 	assert.match(thinking, /Submitted image/); assert.doesNotMatch(thinking, /text-foreground\/50[^>]*><[^>]*img/);
-	assert.match(renderToStaticMarkup(<ThinkingCard data={{ text: "", problemCallId: "problem", images: [image] }} />), /Submitted image/);
 	const html = renderToStaticMarkup(<AnsweredCard answer={{ ...answer, images: { answer: [image], thinking: [image], readingThinking: [image] } }} />);
 	assert.match(html, /reading-thinking-block/); assert.match(html, /your-thinking/);
 	assert.equal((html.match(/alt="Submitted image"/g) ?? []).length, 3);
@@ -36,10 +34,10 @@ test("image-only practice thinking, question thinking, reading and answer contai
 	assert.doesNotMatch(renderToStaticMarkup(<ThinkingBlock text="drawing.png" />), /<img/);
 });
 
-test("pending image input makes an empty between-problems composer send rather than Next", () => {
-	assert.equal(enterAction({ busy: false, canSend: true, nextProblem: true }), "send");
-	const html = renderToStaticMarkup(<ChatSessionComposer busy={false} value="" revision={0} pendingInput onChange={() => {}} onSend={() => {}} onStop={() => {}} sendAllowed dictationActive={false} nextProblem />);
-	assert.match(html, /aria-label="Send"/); assert.doesNotMatch(html, /next-problem-button/);
+test("pending image input makes an empty composer send", () => {
+	assert.equal(enterAction({ busy: false, canSend: true }), "send");
+	const html = renderToStaticMarkup(<ChatSessionComposer busy={false} value="" revision={0} pendingInput onChange={() => {}} onSend={() => {}} onStop={() => {}} sendAllowed dictationActive={false} />);
+	assert.match(html, /aria-label="Send"/);
 });
 
 let cleanup: (() => Promise<void>) | undefined;

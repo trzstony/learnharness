@@ -47,11 +47,11 @@ function isTeachQuestionPart(part: PhaseMessage["parts"][number]): boolean {
 }
 
 /** The phase at `upToIndex` (inclusive; default: the last message). */
-export function phaseAt3(messages: readonly PhaseMessage[], upToIndex?: number): Phase3 {
-	let phase: Phase3 = "probe";
+export function phaseAt3(messages: readonly PhaseMessage[], upToIndex?: number, stack = false): Phase3 {
+	let phase: Phase3 = stack ? "plan" : "probe";
 	const last = Math.min(upToIndex ?? messages.length - 1, messages.length - 1);
 	for (let i = 0; i <= last; i++) {
-		phase = advance(phase, messages[i]?.parts);
+		phase = advance(phase, messages[i]?.parts, stack);
 	}
 	return phase;
 }
@@ -60,8 +60,12 @@ export function phaseAt3(messages: readonly PhaseMessage[], upToIndex?: number):
 function advance(
 	phase: Phase3,
 	parts: PhaseMessage["parts"] | undefined,
+	stack = false,
 ): Phase3 {
 	if (!parts) return phase;
+	if (stack) {
+		return parts.some(part => part.type === "tool-present_node" && part.state === "output-available") ? "teach" : phase;
+	}
 	for (const part of parts) {
 		// STRICTLY SEQUENTIAL: probe → plan only via a concluded probe_done,
 		// plan → teach only via the first nodeId-tagged quiz CALL (the call,
@@ -126,11 +130,11 @@ export function teachStepIndex(
  * 0..i each time (quadratic); this is the same derivation, linear.
  * out[i] === phaseAt3(messages, i) for every i.
  */
-export function phaseTimeline(messages: readonly PhaseMessage[]): Phase3[] {
+export function phaseTimeline(messages: readonly PhaseMessage[], stack = false): Phase3[] {
 	const out: Phase3[] = [];
-	let phase: Phase3 = "probe";
+	let phase: Phase3 = stack ? "plan" : "probe";
 	for (let i = 0; i < messages.length; i++) {
-		phase = advance(phase, messages[i]?.parts);
+		phase = advance(phase, messages[i]?.parts, stack);
 		out.push(phase);
 	}
 	return out;
@@ -145,10 +149,15 @@ import { probeDoneResultIds, type LhMessage } from "./native-messages.ts";
  *  toolResult; plan→teach at the assistant message carrying the first
  *  nodeId-tagged quiz CALL (mirrors the view fold — same seam, native
  *  shape). */
-export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): Phase3 {
-	let phase: Phase3 = "probe";
+export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number, stack = false): Phase3 {
+	let phase: Phase3 = stack ? "plan" : "probe";
 	const last = Math.min(upToIndex ?? messages.length - 1, messages.length - 1);
-	const concluded = probeDoneResultIds(messages.slice(0, last + 1));
+	const prefix = messages.slice(0, last + 1);
+	if (stack) {
+		const presentation = prefix.some(message => message.role === "toolResult" && message.toolName === "present_node" && !message.isError);
+		return presentation ? "teach" : "plan";
+	}
+	const concluded = probeDoneResultIds(prefix);
 	for (let i = 0; i <= last; i++) {
 		const m = messages[i]!;
 		const role = (m as { role?: string }).role;
@@ -165,8 +174,7 @@ export function phaseAt3Lh(messages: readonly LhMessage[], upToIndex?: number): 
 					}
 					if (
 						block.type === "toolCall" &&
-						(block.name === "quiz" || block.name === "explain") &&
-						taggedNodeId(block.arguments)
+						(block.name === "quiz" || block.name === "explain") && taggedNodeId(block.arguments)
 					) {
 						phase = "teach";
 						break;

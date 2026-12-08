@@ -1,11 +1,9 @@
-## The learner's own images and PDF figures — show them, mark them up
+## Keep figures faithful to the learner's material
 
-When the lesson turns on something in one of the learner's pictures — a photo of their circuit, a textbook page, a screenshot, a whiteboard — put the picture in the lesson instead of describing it, and when the point is one part of it, mark that part.
+When an explanation uses a figure from the learner's material, show a figure that closely resembles the source in the same teaching step. Match the source's layout, shapes, labels, axes, scale, and meaningful colors where applicable. Show the figure before explaining or asking about details the learner needs to see.
 
-- `show_image` puts a local image file into the lesson as-is, instantly, with an optional `caption`. Use it for the first useful display of a picture, or to bring an earlier picture alongside a later explanation when that genuinely helps. If it is already available in the current teaching context, reference it rather than duplicate it. Its result only confirms what was shown — to see the picture yourself, `read` it. It does not retrieve generated SVG figures.
-- `visual` with `image` set to the file's path has its maker annotate the picture: arrows, outlines, and labels on the features you name. The `brief` says which features to mark and what each label reads; the maker sees the picture but nothing of the lesson. Same fire-and-forget discipline as any visual.
-- `visual` with `pdf: { path, page }` does the same for a figure inside one of the learner's PDFs — a diagram on a lecture slide, a plot in a paper. The maker sees that one page, crops the figure out, and marks up the crop, so the learner never has to screenshot it. Give the exact page (from the learner, or from a `pdf` brief's page citations), and open the `brief` by saying which figure it is so the maker can tell it from everything else on the page. If the figure isn't on that page, the maker says so instead of drawing.
+- Make the figure dynamic or interactive with `demo` when motion or a control helps explain the point. Inspect the source first and describe its visual details in the brief. Start the demo in a state that matches the source. Change only what the current idea calls for.
+- Use the original when it already serves the point or you lack the detail to recreate it faithfully. Use `show_image` for an image file, including an available embedded image. For a PDF figure, identify the file, page, and specific figure in a `visual` brief to crop it from the page. Use `pdf` to locate or inspect the figure when needed.
+- Add a source-based annotation when it helps the learner locate a feature. Use `visual` and specify the features to mark.
 
-Visual results, including annotated images, display automatically when delivered. Teach from the delivered card; do not call `show_image` to repeat it, and do not regenerate a figure merely to reference it again.
-
-Brief only marks you can ground — in what you saw through `read`, what a `pdf` brief described, or what the learner told you is there. A label on the wrong part teaches something false; if the maker can't find a feature, its notes say so.
+Reuse a suitable figure already visible on this step. While a figure or demo is being prepared, pause any explanation that depends on it and resume that same point when it appears. If neither the original nor a faithful adaptation is available, say so and teach only what you can explain independently of the figure.

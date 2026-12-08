@@ -7,11 +7,14 @@ import {
 	isWebSourceUrl,
 	piUsageToStep,
 	isBuiltinJobKind,
+	isSelectionVisualJob,
+	readyDemoResult,
 	type AnimateResult,
 	type AnimateToolInput,
 	type DemoResult,
 	type DemoToolInput,
 	type BuiltinJobKind,
+	type StackWorkResult,
 	type JobRecord,
 	type JobUsage,
 	type PdfResult,
@@ -23,13 +26,16 @@ import {
 	type VisualResult,
 	type VisualToolInput,
 } from "../../core/contracts.ts";
-import { registerJobAbort, unregisterJobAbort } from "./aborts.ts";
+import { STACK_BYTE_LIMIT, type StackFile, type StackMap, type StackRecord } from "../../core/stacks.ts";
+import { fetchStackSource, scoutStackSource } from "./stack-scout.ts";
+import { buildStackMap, extractLessonTitle } from "./stack-build.ts";
+import { isJobLive, registerJobAbort, unregisterJobAbort } from "./aborts.ts";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ModelRole } from "../../../config.ts";
 import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
-import type { AnimationStore, ChatStore, JobStore } from "../../core/ports.ts";
+import type { AnimationStore, ChatStore, StackStore, JobStore } from "../../core/ports.ts";
 import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
@@ -75,6 +81,7 @@ type JobToolInput = ResearchToolInput | DemoToolInput | VisualToolInput | PdfToo
 export interface JobRunnerDeps {
 	chatStore: ChatStore;
 	jobStore: JobStore;
+	stackStore?: StackStore;
 	/** Where animate jobs write their delivery videos. Absent (tests that
 	 *  never animate): an animate job fails honestly. */
 	animations?: AnimationStore;
@@ -129,13 +136,21 @@ interface LoopContext {
 
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
  * engine each sub-agent kind runs — the engineFor injection key. */
-const KIND_ROLE: Record<BuiltinJobKind, ModelRole> = {
+type ToolJobKind = Exclude<BuiltinJobKind, "stack-build" | "source-scout">;
+const KIND_ROLE: Record<ToolJobKind, ModelRole> = {
 	research: "researcher",
 	demo: "demoBuilder",
 	visual: "visualMaker",
 	pdf: "pdfReader",
 	animate: "animator",
 };
+
+export function ensureStackJob(jobStore: JobStore, chatId: string, stack: StackRecord): JobRecord | undefined {
+	if (stack.build.status !== "building" && stack.build.status !== "scouting") return;
+	const kind = stack.build.status === "building" ? "stack-build" : "source-scout";
+	const toolCallId = `${kind}_${stack.scoutAttempt ?? chatId}`;
+	return jobStore.findJobByToolCallId(chatId, toolCallId) ?? jobStore.createJob({ kind, chatId, toolCallId, activity: "Queued" });
+}
 
 export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	const { chatStore, jobStore, deliver } = deps;
@@ -144,7 +159,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * then writes through the job store so the poll sees progress). */
 	const usageTotals = new Map<string, JobUsage>();
 
-	function makeLoopContext(jobId: string, engine: PiEngine): LoopContext {
+	function makeLoopContext(jobId: string, engine: PiEngine, saveUsage = (usage: JobUsage) => { jobStore.updateJob(jobId, { usage }); }): LoopContext {
 		const chatId = jobStore.getJob(jobId)?.chatId;
 		// Provider-qualified stamp: the engine's actual model — the only
 		// thing that ran (BYOK: no config-pin fallback stamps exist).
@@ -160,7 +175,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			onUsage: (step) => {
 				const next = accumulateJobUsage(usageTotals.get(jobId), model, step);
 				usageTotals.set(jobId, next);
-				jobStore.updateJob(jobId, { usage: next }); // merge patch — status untouched
+				saveUsage(next); // merge patch — status untouched
 			},
 		};
 	}
@@ -180,7 +195,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 *  tests swap scripted engines without touching deps), then the injected
 	 *  settings-resolved engineFor. undefined = the BYOK chain came up
 	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly. */
-	function pickEngine(kind: BuiltinJobKind): PiEngine | undefined {
+	function pickEngine(kind: ToolJobKind): PiEngine | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
 			demoBuilder: demoModelOverride,
@@ -192,7 +207,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	}
 
 	const KIND_RUNNERS: Record<
-		BuiltinJobKind,
+		ToolJobKind,
 		(jobId: string, engine: PiEngine, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
 	> = {
 		research: (jobId, engine, input, loop) => runResearchJob(jobId, engine, input, loop),
@@ -209,6 +224,10 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			return;
 		}
 		if (job.status !== "running" || !isBuiltinJobKind(job.kind)) return; // plugin tasks never enter the core runner
+		if (job.kind === "stack-build" || job.kind === "source-scout") {
+			await runStackJob(job);
+			return;
+		}
 		const run = KIND_RUNNERS[job.kind];
 		if (!run) {
 			console.error(`[job ${jobId}] unknown kind: ${job.kind}`);
@@ -288,6 +307,111 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		}
 	}
 
+	async function runStackJob(job: JobRecord) {
+		const store = deps.stackStore;
+		const stack = store?.get(job.chatId);
+		if (!store || !stack || isJobLive(job.id)) return;
+		const scout = job.kind === "source-scout";
+		const expected = scout ? "scouting" : "building";
+		try {
+			if (!scout && stack.build.status === "ready") {
+				await finishStackBuild(job);
+				return;
+			}
+			if (scout && stack.sources.length && stack.build.status !== "scouting") {
+				await finishSourceScout(job, stack);
+				return;
+			}
+			if (scout && stack.build.status === "approval") {
+				// The old worker reached approval before the app was upgraded.
+				// Opening the session starts the automated selection.
+				jobStore.updateJob(job.id, { status: "done", activity: "finished" });
+				return;
+			}
+			if (stack.build.status !== expected) throw new Error("The stack job is no longer current.");
+			const role = scout ? "researcher" : "stackBuilder";
+			const tier = ROLE_SLOT[role];
+			const engine = deps.engineFor?.(role);
+			if (!engine || deps.providerKeyMissing?.(engine.model.provider, tier)) throw new Error(`Configure the ${tier} model and its provider to prepare this stack.`);
+			const loop = makeLoopContext(job.id, engine);
+			const activity = (stage: string) => {
+				jobStore.updateJob(job.id, { activity: stage });
+				store.update(job.chatId, value => ({ ...value, build: { ...value.build, stage } }));
+			};
+			if (scout) {
+				activity("Choosing a reference");
+				const source = await scoutStackSource({
+					stack, signal: loop.abortSignal, engine,
+					search: deps.searchProvider ?? (() => null), onStep: usage => loop.onUsage(piUsageToStep(usage)),
+				});
+				loop.abortSignal.throwIfAborted();
+				const selected = store.update(job.chatId, value => ({ ...value, sources: [source], candidates: undefined, build: { status: "building" } }));
+				if (!selected) throw new Error("Could not save the lesson reference.");
+				await finishSourceScout(job, selected);
+			} else {
+				const cheapEngine = deps.engineFor?.("stackSection");
+				if (!cheapEngine || deps.providerKeyMissing?.(cheapEngine.model.provider, "cheap")) throw new Error("Configure the Cheap model and its provider to build section outlines.");
+				if (stack.source === "framework") {
+					activity("Saving lesson references");
+					let remaining = STACK_BYTE_LIMIT;
+					for (const source of stack.sources) {
+						let file: StackFile;
+						try { file = { source, bytes: store.readSource(job.chatId, source.id) }; }
+						catch (error) {
+							if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+							file = await fetchStackSource(source, loop.abortSignal, remaining);
+							store.saveSources(job.chatId, [file]);
+						}
+						remaining -= file.bytes.byteLength;
+					}
+				}
+				const { map, passages } = await buildStackMap({
+					stack, chatId: job.chatId, store, engine, cheapEngine, signal: loop.abortSignal,
+					onActivity: activity, onStep: usage => loop.onUsage(piUsageToStep(usage)),
+				});
+				if (chatStore.getChat(job.chatId)?.pendingPlanTitle) {
+					activity("Naming the lesson");
+					try {
+						map.lessonTitle = await extractLessonTitle({
+							map, engine, signal: loop.abortSignal, onStep: usage => loop.onUsage(piUsageToStep(usage)),
+						});
+					} catch (error) {
+						loop.abortSignal.throwIfAborted();
+						console.error(`[stack ${job.chatId}] could not name the lesson:`, error);
+					}
+				}
+				loop.abortSignal.throwIfAborted();
+				if (!store.publish(job.chatId, map, passages)) throw new Error("Could not publish the stack.");
+				await finishStackBuild(job, map);
+			}
+		} catch (cause) {
+			const error = cause instanceof Error ? cause.message : String(cause);
+			store.update(job.chatId, value => value.build.status === expected ? { ...value, build: { status: "failed", error } } : value);
+			if (stillRunning(job.id)) await finishJob(job.id, { error });
+		} finally {
+			unregisterJobAbort(job.id);
+			usageTotals.delete(job.id);
+		}
+	}
+
+	async function finishSourceScout(job: JobRecord, stack: StackRecord) {
+		const build = ensureStackJob(jobStore, job.chatId, stack);
+		jobStore.updateJob(job.id, { status: "done", activity: "finished" });
+		if (build?.status === "running") await runJob(build.id);
+	}
+
+	async function finishStackBuild(job: JobRecord, builtMap?: StackMap) {
+		if (chatStore.getChat(job.chatId)?.pendingPlanTitle) {
+			try {
+				const map = builtMap ?? deps.stackStore?.snapshot(job.chatId)?.map;
+				chatStore.finishPlanTitle(job.chatId, map?.lessonTitle);
+			} catch (error) {
+				console.error(`[stack ${job.chatId}] could not save the lesson title:`, error);
+			}
+		}
+		await finishJob(job.id, {});
+	}
+
 	/** Dispatch input wins, then the job's saved arguments. Legacy jobs
 	 * without saved input fall back to the durable transcript, which may
 	 * lack a call if the dispatching turn died before settlement. */
@@ -317,7 +441,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * Save the computation outcome and session delivery obligation together.
 	 * Worker liveness ends after cleanup, not after a lesson consumes the result.
 	 */
-	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult): Promise<void> {
+	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult | StackWorkResult): Promise<void> {
 		const job = jobStore.getJob(jobId);
 		if (!job) return;
 		// Aborted mid-run (abortJob flips the record before
@@ -329,8 +453,10 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			result,
 			status: failed ? "error" : "done",
 			activity: failed ? "failed" : "finished",
-			delivery: { kind: "result", status: "pending" },
+			...(isSelectionVisualJob(job) ? {} : { delivery: { kind: "result", status: "pending" } }),
 		});
+		// The lesson reads learner-requested visuals directly from their job.
+		if (isSelectionVisualJob(job)) return;
 		// The saved result now belongs to the session. Do not keep the worker,
 		// abort registration, or temporary resources alive behind a question.
 		void deliver(buildSubagentSteer(job, result)).catch((err: unknown) => {
@@ -435,11 +561,21 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const input = (passedInput ?? resolveInput(job, passedInput)) as DemoToolInput | undefined;
 		const title = typeof input?.title === "string" && input.title.trim() ? input.title : "Interactive demo";
 		const brief = typeof input?.brief === "string" ? input.brief : "";
+		const directions = job.selectionSourceMaterialId && typeof input?.instructions === "string" && input.instructions
+			? `\n\nLearner’s ${input.revisionOf ? "requested changes" : "animation instructions"}: ${JSON.stringify(input.instructions)}` : "";
 
 		try {
+			let previousHtml: string | undefined;
+			if (job.selectionSourceMaterialId && input?.revisionOf) {
+				const previous = jobStore.getJob(input.revisionOf);
+				const result = previous?.chatId === job.chatId && previous.selectionSourceMaterialId === job.selectionSourceMaterialId
+					&& !previous.materialDemoDeleted ? readyDemoResult(previous) : undefined;
+				if (!result) throw new Error("The original demo is unavailable. Open a saved version to edit it.");
+				previousHtml = result.html;
+			}
 			jobStore.updateJob(jobId, { activity: "building demo" });
 			const result = await runDemoBuilder(
-				{ title, brief },
+				{ title, brief: brief + directions, previousHtml },
 				{
 					engine: model,
 					abortSignal: loop.abortSignal,

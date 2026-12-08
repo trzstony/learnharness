@@ -19,7 +19,6 @@ these are separate numbers, not interchangeable compatibility guarantees.
 | Every public signature, property and supporting type | [Complete API reference](plugin-api/README.md) |
 | Real projects and source reading routes | [Examples](plugin-examples.md) |
 | Teaching questions and grading | [Question contract](plugin-question-contract.md) |
-| Practice problems and processing | [Problem contract](plugin-problem-contract.md) |
 | Submission interception, images and surfaces | [Session extensions](plugin-session-extension-contract.md) |
 | Current session snapshots and drafts | [View context](plugin-view-context.md) |
 | Controlled trees | [Tree contract](plugin-tree-contract.md) |
@@ -85,7 +84,6 @@ a plugin.
 | Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md) |
 | Add instructions or tools to existing agents | `registerInstructions`, `registerTools` below |
 | Custom teaching question and editor | `registerQuestionType` + `registerQuestionRenderer`; [question contract](plugin-question-contract.md) |
-| Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
 | Render code fences or tool results | `registerCodeBlock`, `registerToolRenderer` below |
@@ -556,9 +554,9 @@ Fence hooks participate in shared extensible Markdown, but not `mountMarkdown`.
 Built-in Mermaid/dedicated/hidden tool claims stay reserved; collisions report errors.
 Producer identity is metadata, not a sandbox preventing cross-plugin tool presentation.
 Use safe text/trusted assets, never unsanitized model HTML. A renderer does not create
-pending learner input: use the dedicated question/problem APIs for that.
+pending learner input: use the dedicated question API for that.
 
-## Teaching questions, practice problems and learner submissions
+## Teaching questions and learner submissions
 
 These extension points share native host lifecycles; they are not generic form APIs.
 
@@ -568,11 +566,6 @@ These extension points share native host lifecycles; they are not generic form A
   validation, acceptance and teacher continuation. Optional `gradeAnswer` runs after
   validation and before save; finite-JSON results/errors are persisted and rendered by
   the plugin, not inferred as host correctness. [Question contract](plugin-question-contract.md).
-- **Practice:** register `registerProblemType` and `registerProblemRenderer` for the
-  native statement → plugin editor → Your thinking dock. Each submission follows
-  validate → optional `processSubmission` → save → continue. Processing supplies
-  observations; only the model's existing `conclude` assesses/closes the problem.
-  Native/plugin poses share one active-problem gate. [Problem contract](plugin-problem-contract.md).
 - **Input preparation:** `registerSubmissionInterceptor` captures the ordered hook set
   per attempt, can transform learner fields/attach native images, and fails closed while
   retaining drafts. `hasPendingInput` is synchronous/side-effect-free;

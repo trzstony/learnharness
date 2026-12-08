@@ -37,11 +37,13 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ImageContent, Message, TextContent, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { PluginSubmissionImages, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import { ImmutableReadCache } from "./immutable-data.ts";
+import { requestsSupplementReview } from "./stacks.ts";
 import { QUESTION_TOOLS, type PendingQuestion } from "./pending.ts";
 import { pluginProblemForCall, readPluginProblemSubmission, type PluginProblemSnapshot } from "./plugin-problems.ts";
 import { CLAUDE_CODE_PROVIDER } from "./contracts/claude-code.ts";
 import {
 	CONCLUDE_ACK_TEXT,
+	STACK_HANDOFF_TEXT,
 	HANDOFF_TEXT,
 	NEXT_PROBLEM_TEXT,
 	THINKING_LABEL,
@@ -267,12 +269,12 @@ export function newAnswerResult(
 
 /** The probe→teach handoff wake: scaffolding, not speech — the model reads
  *  HANDOFF_TEXT, the UI renders the quiet system line. */
-export function newHandoffMessage(chatId: string): LhMarkerMessage {
+export function newHandoffMessage(chatId: string, stack = false): LhMarkerMessage {
 	return {
 		id: `steer_probe_${chatId}`,
 		role: "custom",
 		customType: "probe-handoff",
-		content: HANDOFF_TEXT,
+		content: stack ? STACK_HANDOFF_TEXT : HANDOFF_TEXT,
 		display: true,
 		details: { chatId },
 		timestamp: Date.now(),
@@ -824,7 +826,8 @@ export function pendingQuestionOf(messages: readonly LhMessage[]): PendingQuesti
 	// turn_end includes the temporary questionResult acknowledgement. The
 	// view ignores it too: it is NOT the learner's answer. Exclude it only
 	// from client authority, leaving persisted/server result policy intact.
-	const question = questionCallsOf(messages.filter(message => !isLiveQuestionPlaceholder(message))).find(call => call.status === "answerable");
+	const question = questionCallsOf(messages.filter(message => !isLiveQuestionPlaceholder(message)))
+		.find(call => call.status === "answerable" && call.tool !== "propose_sources");
 	if (!question) return null;
 	let occurrences = 0;
 	for (const message of messages) {
@@ -888,7 +891,8 @@ export function hasUnresolvedQuestion(messages: readonly LhMessage[]): boolean {
 
 /** Client placeholders are loop acknowledgements, not learner answers. */
 export function malformedQuestionsOf(messages: readonly LhMessage[]): QuestionCall[] {
-	return questionCallsOf(messages.filter(message => !isLiveQuestionPlaceholder(message))).filter(call => call.status === "malformed");
+	return questionCallsOf(messages.filter(message => !isLiveQuestionPlaceholder(message)))
+		.filter(call => call.status === "malformed" && call.tool !== "propose_sources");
 }
 
 /** Successful probe_done result MESSAGE ids, in transcript order. A call
@@ -965,7 +969,9 @@ function isDismissedResult(m: LhMessage): boolean {
 export function endsInDismissal(record: readonly LhMessage[]): boolean {
 	const messages = tailIgnoringSideQuestions(record);
 	const last = messages[messages.length - 1];
-	return last !== undefined && isDismissedResult(last);
+	if (last?.role !== "toolResult") return false;
+	const details = last.details as { retiredProbe?: boolean; reason?: string } | null;
+	return last.toolName !== "propose_sources" && !details?.retiredProbe && details?.reason !== "probe-removed" && isDismissedResult(last);
 }
 
 /** The recovery click authorizes its immediate replacement turn, not an
@@ -1067,6 +1073,7 @@ export function needsContinuation(record: readonly LhMessage[]): boolean {
 	const content = (owner as { content?: unknown }).content;
 	if (!Array.isArray(content)) return false;
 	const results = messages.slice(start) as ToolResultMessage[];
+	if (results.some(requestsSupplementReview)) return false;
 	// PRACTICE (owner design, 2026-10-04): a batch acking a problem POSE
 	// owes nothing — terminate:true ended that turn DELIBERATELY (the
 	// learner's next thinking submission is the next turn), and unlike a

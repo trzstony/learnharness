@@ -33,19 +33,10 @@ test("activation explicitly registers gallery sidebar and teaching/practice-only
     const surface = f.actions[1]!;
     for (const context of [{ placement: "sidebar", surface: "sidebar" }, { placement: "graph", surface: "graph" }, { placement: "top-bar", surface: "plugin-view", pluginId: "ui-showcase", viewId: "gallery" }] as const) assert.throws(() => surface.run(context), /native session top-bar context/);
     assert.equal(fixture.records.length, 0, "Rejected contexts must not call openSurface");
-    for (const kind of ["teaching", "practice"] as const) {
-      const target = Object.freeze({}) as Extract<Parameters<PluginAction["run"]>[0], { surface: "session" }>["surfaceTarget"];
-      const view = Object.freeze({
-        sessionId: "synthetic", kind, title: "Synthetic session", messages: [], transcript: [],
-        status: "ready" as const, reconciliation: "ready" as const, busy: false, compacting: false,
-        phase: kind === "practice" ? "practice" as const : "teach" as const,
-        contextTokens: null, queuedSteers: [], composer: { text: "" },
-        input: { type: "unavailable" as const, expanded: false, revealed: false },
-      });
-      await surface.run({ placement: "top-bar", surface: "session", sessionId: "synthetic", kind, surfaceTarget: target, view });
-      assert.equal(fixture.records.findLast(record => record.method === "openSurface")!.target, target);
-    }
-    assert.equal(fixture.records.filter(record => record.method === "openSurface").length, 2);
+    const context = sessionContext();
+    await surface.run(context);
+    assert.equal(fixture.records.findLast(record => record.method === "openSurface")!.target, context.surfaceTarget);
+    assert.equal(fixture.records.filter(record => record.method === "openSurface").length, 1);
     f.controller.abort(); dispose(); dispose();
     assert.equal(f.disposed.length, 5); assert.equal(new Set(f.disposed).size, 5);
     assert.ok(fixture.records.every(record => record.disposed === 1));

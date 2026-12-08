@@ -263,7 +263,6 @@ export interface PluginBackendContext {
     registerInstructions(contribution: PluginInstructions): () => void;
     registerTools(contribution: PluginTools): () => void;
     registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): () => void;
-    registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
     handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
     events: {
         on(listener: (event: ServerEvent) => void): () => void;
@@ -272,7 +271,7 @@ export interface PluginBackendContext {
 }
 ```
 
-**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAgentService](plugin-agents.md#pluginagentservice), [PluginBackgroundTool](plugin-workers.md#pluginbackgroundtool), [PluginCleanup](plugins.md#plugincleanup), [PluginInference](plugins.md#plugininference), [PluginInstructions](plugins.md#plugininstructions), [PluginLearningData](plugins.md#pluginlearningdata), [PluginManifest](plugins.md#pluginmanifest), [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition), [PluginToolContext](plugins.md#plugintoolcontext), [PluginTools](plugins.md#plugintools), [PluginWorkerService](plugin-workers.md#pluginworkerservice), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -289,7 +288,6 @@ export interface PluginBackendContext {
 - [registerInstructions](#pluginbackendcontext-registerinstructions)
 - [registerTools](#pluginbackendcontext-registertools)
 - [registerQuestionType](#pluginbackendcontext-registerquestiontype)
-- [registerProblemType](#pluginbackendcontext-registerproblemtype)
 - [handle](#pluginbackendcontext-handle)
 - [events](#pluginbackendcontext-events)
 - [events.on](#pluginbackendcontext-eventson)
@@ -435,22 +433,6 @@ registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQue
 | Parameter | Type |
 | --- | --- |
 | `definition` | `PluginQuestionTypeDefinition<Q, A>` |
-
-**Returns:** `() => void`.
-
-### PluginBackendContext registerProblemType
-
-Register alternative practice poses sharing the native active-problem/conclude
-lifecycle. Invalid/duplicate definitions throw; returned unregister removes
-availability and aborts this definition's scope, not saved history.
-
-```ts
-registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
-```
-
-| Parameter | Type |
-| --- | --- |
-| `definition` | `PluginProblemTypeDefinition<Q, S>` |
 
 **Returns:** `() => void`.
 
@@ -677,7 +659,6 @@ export interface PluginFrontendContext {
     registerCodeBlock(renderer: PluginCodeBlockRenderer): () => void;
     registerToolRenderer(renderer: PluginToolRenderer): () => void;
     registerQuestionRenderer(renderer: PluginQuestionRenderer): () => void;
-    registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
     call<T = unknown>(operation: string, input?: unknown): Promise<T>;
     readonly documents: {
         toMarkdown(file: File, options?: {
@@ -701,7 +682,7 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -719,7 +700,6 @@ export interface PluginFrontendContext {
 - [registerCodeBlock](#pluginfrontendcontext-registercodeblock)
 - [registerToolRenderer](#pluginfrontendcontext-registertoolrenderer)
 - [registerQuestionRenderer](#pluginfrontendcontext-registerquestionrenderer)
-- [registerProblemRenderer](#pluginfrontendcontext-registerproblemrenderer)
 - [call](#pluginfrontendcontext-call)
 - [documents](#pluginfrontendcontext-documents)
 - [documents.toMarkdown](#pluginfrontendcontext-documentstomarkdown)
@@ -938,22 +918,6 @@ registerQuestionRenderer(renderer: PluginQuestionRenderer): () => void;
 | Parameter | Type |
 | --- | --- |
 | `renderer` | `PluginQuestionRenderer` |
-
-**Returns:** `() => void`.
-
-### PluginFrontendContext registerProblemRenderer
-
-Register owner-scoped practice submission presentation for supported contract
-versions. Invalid/duplicate registrations throw. Returns unregister; does not
-pose, process or conclude a problem by rendering it.
-
-```ts
-registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
-```
-
-| Parameter | Type |
-| --- | --- |
-| `renderer` | `PluginProblemRenderer` |
 
 **Returns:** `() => void`.
 

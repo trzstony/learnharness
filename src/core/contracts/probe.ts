@@ -13,6 +13,7 @@
  * free-form account of the learner's understanding for each.
  */
 
+import type { LearningIntention } from "../stacks.ts";
 import { Type, type Static } from "typebox";
 
 /** One dependency strand the planned lesson will rest on. */
@@ -33,6 +34,7 @@ export interface ProbeAssessment {
 /** probe_done tool input (the assessment the prober authors). */
 export interface ProbeDoneInput {
 	assessment: ProbeAssessment;
+	intention?: LearningIntention;
 }
 
 // The TypeBox schema of that input — SINGLE SOURCE OF TRUTH, lived by the
@@ -42,6 +44,10 @@ export interface ProbeDoneInput {
 // structural, not a convention. (Live crash 2026-09-12: the model sent
 // `assessment` as a STRING; the card cast it and died on `.strands.map`.)
 export const probeDoneInputSchema = Type.Object({
+	intention: Type.Optional(Type.Object({
+		question: Type.String({ minLength: 1, description: "The question the learner wants answered." }),
+		outcome: Type.String({ minLength: 1, description: "What the learner wants to be able to see or do afterwards." }),
+	})),
 	assessment: Type.Object(
 		{
 			strands: Type.Array(

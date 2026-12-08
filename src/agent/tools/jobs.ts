@@ -6,7 +6,6 @@ import type { JobStore } from "../../core/ports.ts";
 import { checkLearnerImage } from "./learner-image.ts";
 import { checkPdfPage } from "./pdf-figure.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
-import { getManimRuntime } from "../subagents/manim-runtime.ts";
 
 /**
  * Async sub-agent job tools (vision §2.5; W2/W6 kinds + the pi-model
@@ -26,10 +25,7 @@ export interface JobToolContext {
 	/** Fire the background runner for a fresh job — fire-and-forget. The
 	 *  input rides along because the spawn happens MID-STREAM, before
 	 *  onFinish persists the tool part — a transcript scan would race it. */
-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput | AnimateInput) => void;
-	/** Whether a local manim runtime is usable (the animate tool is offered
-	 *  only then). Default: the shared runtime's last known probe. */
-	animateAvailable?: () => boolean;
+	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Search-provider availability, retained for existing composition seams.
 	 *  Research dispatch does not depend on it: web_fetch is keyless and
 	 *  web_search reports a missing provider as a recoverable tool result. */
@@ -52,16 +48,15 @@ export const demoInputSchema = Type.Object({
 	brief: Type.String({
 		description:
 			"Precise brief for the builder: the concept, the parameters/controls and what each does, the interactions, and the visual style. " +
-			"The builder sees NOTHING else of the lesson — include everything it needs, including necessary formulas and constants.",
+			"Give it the lesson's formulas and any constants needed for calculation. State which formulas should appear. Include numeric readouts only when their exact values serve the lesson.",
 	}),
 });
 
 export const visualInputSchema = Type.Object({
 	brief: Type.String({
 		description:
-			"Precise brief for ONE static figure: exactly what it must show — coordinates, labels, proportions, orientation. " +
-			"The maker sees NOTHING else of the lesson; a wrong or vague brief produces a wrong figure. " +
-			"With an image: which features to mark and what each label says.",
+			"Identify the source figure. Request a snapshot only to show it as-is, or specify the features and labels for an annotation. " +
+			"The maker sees only this brief and the supplied source.",
 	}),
 	image: Type.Optional(
 		Type.String({
@@ -78,21 +73,10 @@ export const visualInputSchema = Type.Object({
 			},
 			{
 				description:
-					"A figure on one page of the learner's PDF (lecture slides, a textbook chapter) to annotate — the maker crops it from " +
-					"that page and draws on the crop. Never together with image.",
+					"The PDF page containing the figure. The maker crops the original figure from that page. Supply either pdf or image.",
 			},
 		),
 	),
-});
-
-export const animateInputSchema = Type.Object({
-	title: Type.String({ description: "Short title for the animation card, e.g. 'Riemann sums converging'." }),
-	brief: Type.String({
-		description:
-			"Precise brief for ONE short animation (5–30s): what appears, in what order, what moves and how, exact formulas " +
-			"and values, which objects carry short labels, what each color stands for (for consistency; no on-screen legends or captions), and what the learner should see at the end. " +
-			"The animator sees NOTHING else of the lesson — a vague brief produces a wrong animation.",
-	}),
 });
 
 export const pdfInputSchema = Type.Object({
@@ -113,7 +97,7 @@ function dispatch(
 	kind: JobRecord["kind"],
 	toolCallId: string,
 	ack: string,
-	input: ResearchInput | DemoInput | VisualInput | PdfInput | AnimateInput,
+	input: ResearchInput | DemoInput | VisualInput | PdfInput,
 ): string {
 	const existing = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
 	const job = existing ?? ctx.jobStore.createJob({ kind, chatId: ctx.chatId, toolCallId, input });
@@ -125,14 +109,10 @@ const RESEARCH_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The researched brief arrives as a new message when ready and the lesson resumes from it; cite its sources when you use them.";
 const DEMO_ACK =
-	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The tested demo arrives as a new message when ready and is rendered in the lesson; teach with it then.";
+	"Pause this teaching step here. The demo appears when ready. " +
+	"Let the learner explore and wait for their next message before continuing.";
 const VISUAL_ACK =
-	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
-const ANIMATE_ACK =
-	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The rendered animation arrives as a new message when ready and plays in the lesson; reference it then.";
+	"The source figure will appear in the lesson when the job finishes. Resume any explanation that relies on it after it appears.";
 const PDF_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
@@ -143,28 +123,15 @@ const RESEARCH_DESCRIPTION =
 	"as a new message and the lesson resumes from it. Cite the brief's sources when you use them. " +
 	"NEVER use it for things you know cold, internal reasoning, or math.";
 const DEMO_DESCRIPTION =
-	"Dispatch a background sub-agent that BUILDS and headlessly TESTS an interactive teaching instrument — a single-file HTML " +
-	"demo (parameter sweep, simulation, animation, sampling) rendered live in the lesson. Use it when the concept is DYNAMIC: " +
-	"something to sweep, animate, or sample is better experienced than described. " +
-	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the tested demo arrives later " +
-	"as a new message. Write a precise brief: concept, controls, interactions, style.";
+	"Build a tested, interactive HTML demo for a generated lesson visual, such as a diagram, simulation, or step-through construction. " +
+	"Call it before explaining a point where motion, change over time, or changing conditions carry the idea. " +
+	"Specify what the learner controls, how the visual responds, and the formulas that show how results are calculated. Omit routine numeric readouts and usage instructions. " +
+	"After dispatch, let the learner explore the demo before resuming the step.";
 const VISUAL_DESCRIPTION =
-	"Dispatch a background sub-agent that hand-authors ONE precise SVG figure, renders it, LOOKS at the render, and iterates " +
-	"until correct. Use it for exact spatial pictures auto-layout diagrams can't do: coordinate geometry, number lines, vectors, " +
-	"function plots, physical layouts. For flows/relations/taxonomies write mermaid inline instead. " +
-	"Pass `image` (a learner image file) to have the maker annotate that picture — arrows, outlines, labels — instead. " +
-	"Pass `pdf` ({ path, page }) to annotate a figure on one page of a learner's PDF: the maker crops it from that page itself; " +
-	"name the exact page and describe the figure in the brief so the maker can find it. " +
-	"Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
-	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
-	"as a new message.";
-const ANIMATE_DESCRIPTION =
-	"Dispatch a background sub-agent that writes a manim (3Blue1Brown-style) scene, renders it locally, LOOKS at sampled frames, " +
-	"iterates until correct, and delivers a short video that plays on the lesson's black stage. Use it when an idea is best " +
-	"understood as motion or transformation over time: a construction built step by step, a limit approached, a function " +
-	"morphing, an algorithm stepping. For a still picture use visual; for something the learner should control use demo. " +
-	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the animation arrives later " +
-	"as a new message.";
+	"Show the learner's own image or a figure from their PDF. Pass `image` or `pdf` ({ path, page }). " +
+	"For a PDF, identify the page and figure and request a snapshot only to show the original crop. Specify features and labels if the brief calls for annotation. " +
+	"Local paths follow File access settings. The checked figure arrives later as a new message. " +
+	"Use `demo` to create a new lesson visual.";
 const PDF_DESCRIPTION =
 	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
 	"reading for equations and diagrams) and returns a brief with page citations. Use it when the learner gives you a PDF path " +
@@ -207,6 +174,7 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			// created), so the teacher corrects it in the same turn.
 			execute: serverExecute("visual", visualInputSchema, async (input, { toolCallId, signal }) => {
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
+					if (input.image === undefined && input.pdf === undefined) throw new Error("Use demo for a new lesson visual. Pass image or pdf to annotate a learner source.");
 					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
 					if (input.image !== undefined) await checkLearnerImage(input.image);
 					if (input.pdf !== undefined) await checkPdfPage(input.pdf.path, input.pdf.page, signal);
@@ -215,25 +183,6 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 				return dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input);
 			}),
 		},
-		...(available(ctx)
-			? {
-					animate: {
-						name: "animate",
-						label: "animate",
-						description: ANIMATE_DESCRIPTION,
-						parameters: animateInputSchema,
-						// An unusable runtime fails the CALL (no job is created).
-						execute: serverExecute("animate", animateInputSchema, async (input, { toolCallId, signal }) => {
-							if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
-								const runtime = await getManimRuntime().availability();
-								if (!runtime.ok) throw new Error(`animate is unavailable: ${runtime.reason ?? "manim is not installed"}`);
-							}
-							signal?.throwIfAborted();
-							return dispatch(ctx, "animate", toolCallId, ANIMATE_ACK, input);
-						}),
-					} satisfies AgentTool<typeof animateInputSchema>,
-				}
-			: {}),
 		pdf: {
 			name: "pdf",
 			label: "pdf",
@@ -253,11 +202,3 @@ export type ResearchInput = Static<typeof researchInputSchema>;
 export type DemoInput = Static<typeof demoInputSchema>;
 export type VisualInput = Static<typeof visualInputSchema>;
 export type PdfInput = Static<typeof pdfInputSchema>;
-export type AnimateInput = Static<typeof animateInputSchema>;
-
-function available(ctx: JobToolContext): boolean {
-	if (ctx.animateAvailable) return ctx.animateAvailable();
-	// Tests never probe the machine's Python: the registry stays deterministic.
-	if (process.env.NODE_ENV === "test") return false;
-	return getManimRuntime().knownAvailability()?.ok === true;
-}

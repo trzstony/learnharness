@@ -71,7 +71,6 @@ const { findTool } = await import("../src/agent/tools/find.ts");
 const { grepTool } = await import("../src/agent/tools/grep.ts");
 const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
 const { createProberTools, createTeacherTools } = await import("../src/agent/tools.ts");
-const { practiceTools } = await import("../src/agent/tools/practice.ts");
 
 async function text(tool: AgentTool<any>, args: unknown): Promise<string> {
 	const result = await tool.execute!("synthetic", args);
@@ -201,9 +200,9 @@ describe("source access: canonical roots and all tool paths", () => {
 		});
 	}
 
-	it("applies unchanged to prober, teacher and practice registrations and model-bound reads", async () => {
+	it("applies unchanged to prober and teacher registrations and model-bound reads", async () => {
 		const ctx = { chatId: "synthetic", chatStore: { getChat: () => null } as unknown as ChatStore, jobStore: {} as JobStore, spawn: () => {}, deliver: () => {} };
-		for (const tools of [createProberTools(ctx), createTeacherTools(ctx), practiceTools(ctx)]) {
+		for (const tools of [createProberTools(ctx), createTeacherTools(ctx)]) {
 			await assert.rejects(tools.read!.execute!("s", { path: auth }), denied);
 			await assert.rejects(tools.ls!.execute!("s", { path: "~/.ssh" }), denied);
 			await assert.rejects(tools.find!.execute!("s", { path: "~/.ssh", pattern: "*" }), denied);

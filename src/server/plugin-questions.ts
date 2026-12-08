@@ -167,8 +167,13 @@ function cancellation(occurrence: PluginQuestionOccurrence, questionId: string |
 	const details: PluginQuestionCancellation = { kind: "plugin-question-cancelled", ...(questionId ? { questionId } : {}), occurrence, reason };
 	const text = reason === "dismissed" ? "The learner dismissed this question without submitting an answer."
 		: reason === "incompatible" ? "The host cancelled this question because its plugin explicitly declared the saved contract incompatible."
+		: reason === "probe-removed" ? "The host closed this diagnostic question when the probing stage was retired."
 		: "The host cancelled this question because its saved host protocol is unreadable.";
 	return nativeResult(occurrence, details, text);
+}
+
+export function retirePluginProbe(snapshot: PluginQuestionSnapshot): LhMessage {
+	return cancellation(snapshot.occurrence, snapshot.questionId, "probe-removed");
 }
 
 /** Projection verifies real native occurrence and genuine bound results, never metadata alone. */

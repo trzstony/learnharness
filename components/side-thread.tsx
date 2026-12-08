@@ -1,8 +1,8 @@
 "use client";
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square, X } from "lucide-react";
-import { actionForBinding, collectCitations, eventBinding, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
+import { ArrowRight, CornerDownLeft, GripVertical, MessageCircleQuestion, Mic, Pin, PinOff, Square, SquarePlay, X } from "lucide-react";
+import { actionForBinding, collectCitations, eventBinding, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, youtubeClipUrls, type TextSelector, type TutorCitation, type YouTubeClip } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
@@ -15,8 +15,7 @@ import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./us
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 
-/** Ask always opens the selected teaching segment's ONE conversation. Cite
- * is an independent action that inserts a chip into the main/thinking field. */
+/** Ask opens the selected teaching segment's conversation. */
 export function createSideQuestionActions({ open }: { open: (args: SideThreadOpenArgs) => void }): SelectionAction[] {
 	return [{
 		id: "side-ask", label: "Ask", ariaLabel: "Ask a side question about this selection", icon: MessageCircleQuestion, visible: () => true,
@@ -38,10 +37,10 @@ export interface SideThreadHandlers {
 	readDraft?: () => string;
 	draft?: string;
 	onDraftChange?: (text: string) => void;
-	onAsk: (question: string, retry?: boolean) => Promise<boolean>;
+	onAsk: (question: string, retry?: boolean, mode?: "youtube") => Promise<boolean>;
 	onStop: () => void;
-	onExpand: () => void;
-	onFloat: () => void;
+	onExpand?: () => void;
+	onFloat?: () => void;
 	onClose: () => void;
 	onCurrentStep?: () => void;
 }
@@ -53,6 +52,21 @@ function Passage({ text, chatId, sourceMessageId, selector, citation: savedCitat
 		...(selector ?? { start: 0, end: text.length, prefix: "", suffix: "" }) };
 	return <button type="button" data-testid="side-passage-link" aria-label="Show the quoted tutor text" title="Show in the lesson"
 		className="cursor-pointer rounded-sm text-left hover:bg-accent/50" onClick={(event) => actions.openSource!(citation, event.currentTarget)}>{quote}</button>;
+}
+
+function SideYouTubeClip({ clip }: { clip: YouTubeClip }) {
+	const [playing, setPlaying] = useState(false);
+	const urls = youtubeClipUrls(clip);
+	if (!urls) return <p className="text-xs text-muted-foreground">This YouTube clip is unavailable.</p>;
+	const minutes = Math.floor(clip.startSeconds / 60);
+	const time = `${minutes}:${String(clip.startSeconds % 60).padStart(2, "0")}`;
+	return <section aria-label="YouTube explanation" className="space-y-2 rounded-lg border bg-card p-2.5 font-ui">
+		<p className="text-sm font-medium">{clip.title}</p>
+		{playing ? <iframe title={clip.title} src={urls.embed} className="block aspect-video min-h-[200px] w-full rounded-md border-0"
+			referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture" allowFullScreen /> :
+			<Button type="button" variant="outline" size="sm" onClick={() => setPlaying(true)}><SquarePlay aria-hidden="true" />Play YouTube from {time}</Button>}
+		<a href={urls.watch} target="_blank" rel="noopener" className="block text-xs text-muted-foreground underline underline-offset-2">Open on YouTube at {time}</a>
+	</section>;
 }
 
 /** Sample locally: microphone frames must not rerender the chat/composer. */
@@ -93,7 +107,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		const scroll = scrollRef.current;
 		if (scroll && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 160) scroll.scrollTop = scroll.scrollHeight;
 	}, [state.messages, state.streamText]);
-	const submit = async () => {
+	const submit = async (mode?: "youtube") => {
 		if (state.answering || !isInteractionScopeEligible(inputRef.current, controller)) return;
 		if (dictation?.active) await dictation.finish();
 		if (!isInteractionScopeEligible(inputRef.current, controller)) return;
@@ -101,9 +115,10 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		// React commits its new prop. Never submit the pre-flush local text.
 		const sent = readDraft?.() ?? draftRef.current;
 		if (!sent.trim()) return;
-		if (await onAsk(sent) && (readDraft?.() ?? draftRef.current) === sent) changeDraft("");
+		if (await (mode ? onAsk(sent, false, mode) : onAsk(sent)) && (readDraft?.() ?? draftRef.current) === sent) changeDraft("");
 	};
 	const last = state.messages.at(-1);
+	const findingClip = state.answering && state.messages.findLast(message => message.role === "user")?.mode === "youtube";
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" onKeyDown={(event) => {
 				if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
@@ -120,23 +135,26 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground" />}
 				<MessageCircleQuestion aria-hidden="true" className="size-3.5 text-muted-foreground" />
 				<span className="flex-1 font-ui text-xs text-muted-foreground">Side question</span>
-				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
+				{onExpand && onFloat && <Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat}>
 					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
-				</Button>
+				</Button>}
 				<Button type="button" size="icon-xs" variant="ghost" aria-label="Close side conversation" title="Close" onClick={onClose}><X aria-hidden="true" /></Button>
 			</div>
 			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
 				{state.messages.map((message) => (
 					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
-						{message.role === "user" ? <p className="whitespace-pre-wrap font-medium">{message.text}</p> : <MessageResponse>{message.text}</MessageResponse>}
+						{message.role === "user" ? <p className="whitespace-pre-wrap font-medium">{message.text}</p> :
+							message.youtubeClip ? <SideYouTubeClip clip={message.youtubeClip} /> : <MessageResponse>{message.text}</MessageResponse>}
 						{message.stopped && <span className="font-ui text-xs text-muted-foreground">Stopped</span>}
 						{message.error && <span role="alert" className="text-xs text-destructive">{message.error}</span>}
 					</div>
 				))}
 				{state.answering && <div data-testid="side-streaming-answer" className="text-sm">
-					{state.streamText ? <MessageResponse>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
+					{state.streamText ? <MessageResponse>{state.streamText}</MessageResponse> : findingClip
+						? <span role="status" className="flex items-center gap-1.5 text-muted-foreground"><BrailleSpinner label="Searching" /> Finding a YouTube clip…</span>
+						: <BrailleSpinner label="Answering" />}
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
 				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
@@ -168,6 +186,10 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 						<Mic aria-hidden="true" className="size-3.5" />
 					</button></div>}
 					</div>
+					<Button type="button" variant="outline" size="icon" title="Find YouTube explanation" aria-label="Find YouTube explanation"
+						disabled={state.answering || (!question.trim() && !dictation?.active)} onClick={() => void submit("youtube")}>
+						<SquarePlay aria-hidden="true" className="size-4" />
+					</Button>
 					<button type="button" aria-label={state.answering ? "Stop side answer" : "Send side question"}
 						disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
 						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>

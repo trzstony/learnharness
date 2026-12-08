@@ -1,7 +1,7 @@
 /**
  * THE ARTIFACT-UI ROUTE (owner, 2026-10-07): POST /api/chats/:id/artifact-ui
  * persists the learner's invert switch onto a demo/figure steer message
- * (details.ui.inverted) — the silent record-write route (no wake, no SSE).
+ * (details.ui.inverted) or the ready job before delivery, without a wake.
  * The pure core (setSteerUiInverted) is pinned in tests/demos.test.tsx;
  * this file pins the ROUTE contract: 404 unknown chat, 400 for a bad body
  * or a non-artifact message id, and the record actually carrying the flag
@@ -27,6 +27,7 @@ let createChat: (title: string, kind?: "practice") => { id: string; title: strin
 let saveMessages: (id: string, messages: unknown[]) => void;
 let getChat: (id: string) => { messages: unknown[] } | undefined;
 let buildSubagentSteerFn: typeof import("../src/core/contracts.ts").buildSubagentSteer;
+let jobStore: typeof import("../src/store/jobs.ts").jobStore;
 
 before(async () => {
 	const route = await import("../app/api/chats/[id]/artifact-ui/route.ts");
@@ -38,6 +39,7 @@ before(async () => {
 	saveMessages = (id, messages) => chatStore.saveMessages(id, messages as never);
 	const contracts = await import("../src/core/contracts.ts");
 	buildSubagentSteerFn = contracts.buildSubagentSteer;
+	({ jobStore } = await import("../src/store/jobs.ts"));
 });
 
 const post = (id: string, body: unknown) =>
@@ -67,7 +69,7 @@ describe("POST /api/chats/:id/artifact-ui", () => {
 		assert.equal((await post(chat.id, { input: { messageId: "m1", inverted: "yes" } })).status, 400);
 	});
 
-	it("persists ui.inverted onto the demo steer and toggles it back", async () => {
+	it("persists ui.inverted onto the figure steer and toggles it back", async () => {
 		const chat = createChat("Artifact UI round trip");
 		const steer = buildSubagentSteerFn(
 			{ id: "jk", kind: "visual", toolCallId: "ck" },
@@ -82,6 +84,28 @@ describe("POST /api/chats/:id/artifact-ui", () => {
 		assert.equal((await post(chat.id, { input: { messageId: steer.id, inverted: false } })).status, 200);
 		saved = getChat(chat.id)!.messages as [{ details: { ui?: { inverted?: boolean } } }];
 		assert.equal(saved[0]!.details.ui?.inverted, false, "and toggles back off");
+	});
+
+	for (const [kind, result] of [
+		["visual", { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>' }],
+		["demo", { title: "Course map", html: "<button>Explore</button>", tested: true }],
+	] as const) it(`saves brightness for a finished ${kind} before delivery without appending to the transcript`, async () => {
+		const chat = createChat(`Pending ${kind}`), other = createChat("Another chat");
+		const job = jobStore.createJob({ chatId: chat.id, kind, toolCallId: "draw" });
+		const steer = buildSubagentSteerFn(job, result);
+		const input = { messageId: steer.id, inverted: true };
+		assert.equal((await post(chat.id, { input })).status, 400);
+		jobStore.updateJob(job.id, { result, status: "done", delivery: { kind: "result", status: "pending" } });
+		assert.equal((await post(other.id, { input })).status, 400);
+		assert.equal((await post(chat.id, { input })).status, 200);
+		assert.equal(jobStore.getJob(job.id)?.figureInverted, true);
+		assert.equal(jobStore.getJob(job.id)?.delivery?.status, "pending");
+		assert.deepEqual(getChat(chat.id)?.messages, []);
+
+		saveMessages(chat.id, [steer]);
+		assert.equal((await post(chat.id, { input: { ...input, inverted: false } })).status, 200);
+		assert.equal(jobStore.getJob(job.id)?.figureInverted, false);
+		assert.equal((getChat(chat.id)?.messages[0] as { details: { ui: { inverted: boolean } } }).details.ui.inverted, false);
 	});
 });
 

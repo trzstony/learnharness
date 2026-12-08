@@ -34,29 +34,32 @@ export interface TeachStageState {
 
 export function useTeachStage(
 	messages: readonly SlideMessage[],
-	opts: { enabled: boolean; chatId: string; keysEnabled: boolean; scroller: HTMLElement | null },
+	opts: { hasStack?: boolean; enabled: boolean; chatId: string; keysEnabled: boolean; scroller: HTMLElement | null },
 ): TeachStageState {
-	const slides = useMemo(() => teachSlides(messages), [messages]);
+	const slides = useMemo(() => teachSlides(messages, opts.hasStack), [messages, opts.hasStack]);
 	const active = opts.enabled && slides.count > 0;
-	// null = follow the newest slide; a number = the learner stepped back.
+	const latest = Math.max(0, slides.count - 1);
+	const overview = active && slides.lastOverviewSlide === latest;
+	// The default starts at the first overview slide, then follows the newest teaching step.
 	const [cursor, setCursor] = useState<number | null>(null);
-	const lastChat = useRef(opts.chatId);
-	if (lastChat.current !== opts.chatId) {
-		lastChat.current = opts.chatId;
+	const previous = useRef({ chatId: opts.chatId, overview });
+	if (previous.current.chatId !== opts.chatId || (previous.current.overview && !overview)) {
 		if (cursor !== null) setCursor(null);
 	}
-	const latest = Math.max(0, slides.count - 1);
-	const current = cursor === null ? latest : Math.min(cursor, latest);
+	previous.current = { chatId: opts.chatId, overview };
+	const defaultSlide = overview ? 0 : latest;
+	const current = cursor === null ? defaultSlide : Math.min(cursor, latest);
 
 	const back = useCallback(() => {
-		setCursor((c) => Math.max(0, (c ?? latest) - 1));
-	}, [latest]);
+		setCursor((c) => Math.max(0, (c ?? defaultSlide) - 1));
+	}, [defaultSlide]);
 	const next = useCallback(() => {
 		setCursor((c) => {
-			const target = (c ?? latest) + 1;
-			return target >= latest ? null : target;
+			const target = (c ?? defaultSlide) + 1;
+			if (target > latest) return c;
+			return target === latest && !overview ? null : target;
 		});
-	}, [latest]);
+	}, [defaultSlide, latest, overview]);
 
 	// A slide change starts at the top of the slide; following the newest
 	// slide keeps the transcript's normal stick-to-bottom behavior.
@@ -95,11 +98,13 @@ export function useTeachStage(
 		[active, slides, current],
 	);
 
-	return { active, slides, current, following: cursor === null || current === latest, back, next, rowVisible, partVisible };
+	return { active, slides, current, following: current === latest, back, next, rowVisible, partVisible };
 }
 
 /** The stage's only chrome: a drag strip with the counter, back/next and Plan. */
-export function TeachStageBar({ stage, onOpenPlan }: { stage: TeachStageState; onOpenPlan?: () => void }) {
+export function TeachStageBar({ stage, onOpenPlan, planHint, planOpen = false }: {
+	stage: TeachStageState; onOpenPlan?: () => void; planHint?: string; planOpen?: boolean;
+}) {
 	const { current, slides } = stage;
 	const button =
 		"lh-no-drag flex size-8 cursor-pointer items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-25";
@@ -118,6 +123,8 @@ export function TeachStageBar({ stage, onOpenPlan }: { stage: TeachStageState; o
 				<button
 					type="button"
 					data-testid="teach-stage-plan"
+					aria-expanded={planOpen}
+					title={planHint}
 					onClick={onOpenPlan}
 					className="lh-no-drag ml-3 flex cursor-pointer items-center gap-1.5 rounded-full border border-white/20 px-2.5 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-white/60 transition-colors hover:border-white/50 hover:text-white"
 				>

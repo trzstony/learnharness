@@ -394,19 +394,9 @@ describe("first-run gate — slotsConfigured + setupStage (model-slots wave)", (
 	});
 });
 
-describe("sectionedSegments — actual per-agent prompt membership", () => {
-	// Each agent lists its own shared subset; the view lists their union ONCE.
+describe("sectionedSegments — teacher prompt membership", () => {
+	// Shared teacher prompts are shown once.
 	const view = {
-		prober: [
-			{ path: "system-prompt.md", sourceText: "b", overrideText: null, enabled: false, shared: true },
-			{ path: "shared/10-personality.md", sourceText: "s1", overrideText: "custom", enabled: true, shared: true },
-			{ path: "prober/10-probe-doctrine.md", sourceText: "p1", overrideText: null, enabled: false, shared: false },
-		],
-		practice: [
-			{ path: "practice/00-base.md", sourceText: "r1", overrideText: null, enabled: false, shared: false },
-			{ path: "practice/10-doctrine.md", sourceText: "r2", overrideText: "practice custom", enabled: true, shared: false },
-			{ path: "shared/10-personality.md", sourceText: "s1", overrideText: "custom", enabled: true, shared: true },
-		],
 		teacher: [
 			{ path: "system-prompt.md", sourceText: "b", overrideText: null, enabled: false, shared: true },
 			{ path: "shared/20-question-tools.md", sourceText: "q", overrideText: null, enabled: false, shared: true },
@@ -416,9 +406,9 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 		],
 	};
 
-	it("the approved order: Teacher, Prober, Practice, Shared — Shared last", () => {
+	it("the approved order: Teacher, Shared — Shared last", () => {
 		const ids = sectionedSegments(view).map((s) => s.id);
-		assert.deepEqual(ids, ["teacher", "prober", "practice", "shared"]);
+		assert.deepEqual(ids, ["teacher", "shared"]);
 	});
 
 	it("shared chunks appear exactly ONCE across all sections (no duplication)", () => {
@@ -430,30 +420,22 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 	});
 
 	it("the Shared section holds the shared chunks in assembly order; the agents' sections hold their own", () => {
-		const [teacher, prober, practice, shared] = sectionedSegments(view);
-		assert.ok(teacher && prober && practice && shared, "all four sections present");
+		const [teacher, shared] = sectionedSegments(view);
+		assert.ok(teacher && shared);
 		assert.deepEqual(teacher.segments.map((s) => s.path), ["teacher/05-method.md", "teacher/10-planning.md"]);
-		assert.deepEqual(prober.segments.map((s) => s.path), ["prober/10-probe-doctrine.md"]);
 		// assembly order: the base file first, then the shared fragments
 		assert.deepEqual(shared.segments.map((s) => s.path), ["system-prompt.md", "shared/20-question-tools.md", "shared/10-personality.md"]);
-		assert.deepEqual(practice.segments.map((s) => s.path), ["practice/00-base.md", "practice/10-doctrine.md"]);
-		assert.equal(practice.segments[1]!.overrideText, "practice custom");
-		assert.equal(practice.segments[1]!.enabled, true);
-		assert.ok(practice.segments.every((s) => s.usageHint === undefined));
 	});
 
 	it("labels each shared fragment from actual membership, independently of override state", () => {
 		const shared = sectionedSegments(view).at(-1)!;
-		assert.equal(shared.segments[0]!.usageHint, "Used by Teacher and Prober");
-		assert.equal(shared.segments[2]!.usageHint, "Used by Teacher, Prober and Practice");
+		assert.equal(shared.segments[0]!.usageHint, "Used by Teacher");
+		assert.equal(shared.segments[2]!.usageHint, "Used by Teacher");
 		assert.equal(shared.segments[2]!.enabled, true, "in-use state is not replaced by usage");
 		// A synthetic new path/membership proves there is no duplicated allowlist.
 		const fragment = { path: "shared/99-new.md", sourceText: "new", overrideText: null, enabled: false, shared: true };
-		const changed = { teacher: [fragment], prober: [fragment], practice: [fragment] };
-		assert.equal(sectionedSegments(changed).at(-1)!.segments[0]!.usageHint, "Used by Teacher, Prober and Practice");
-		changed.practice = [];
-		assert.equal(sectionedSegments(changed).at(-1)!.segments[0]!.usageHint, "Used by Teacher and Prober");
-		assert.equal(sectionedSegments({ teacher: [], prober: [], practice: [fragment] }).at(-1)!.segments[0]!.usageHint, "Used by Practice");
+		const changed = { teacher: [fragment] };
+		assert.equal(sectionedSegments(changed).at(-1)!.segments[0]!.usageHint, "Used by Teacher");
 	});
 
 });

@@ -1,7 +1,7 @@
 "use client";
 
-import { useContext } from "react";
-import { CheckIcon, SettingsIcon, XIcon } from "lucide-react";
+import { useContext, useEffect, useState } from "react";
+import { SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext } from "@/components/jobs-context";
 import { ChatActionsContext } from "@/components/chat";
 import { isModelsRefusal, isProviderKeyRefusal, type JobKind, type JobRecord } from "@/src/core";
@@ -13,13 +13,12 @@ import { BrailleSpinner } from "@/components/braille-spinner";
  * FORGET ACK (a string) — never the result. Live status comes from the
  * chat-view jobs feed via JobsContext, matched by toolCallId:
  *
- *   job unknown → "dispatched" pulse (the jobs feed hasn't seen it yet)
- *   running     → live activity card (activity line + elapsed)
- *   done/error  → quiet one-liner ("finished" / "failed") — the artifact
- *                 itself arrives in the steer message right below, so the
- *                 box must not duplicate it.
+ * Show confirmed live activity and failures that need attention. Successful
+ * results are displayed by the artifact card when they arrive.
  */
 const KIND_LABEL: Record<JobKind, string> = {
+	"source-scout": "Choose a reference",
+	"stack-build": "Build stack",
 	research: "Research agent",
 	demo: "Demo agent",
 	visual: "Figure agent",
@@ -30,10 +29,11 @@ const KIND_LABEL: Record<JobKind, string> = {
 
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {
 	const jobs = useContext(JobsContext);
-	const job = jobs.find((j) => j.toolCallId === toolCallId) ?? null;
-	const label = kind === "plugin" ? job?.plugin?.label || job?.plugin?.toolName || KIND_LABEL.plugin : KIND_LABEL[kind];
+	const job = jobs.find((j) => j.toolCallId === toolCallId);
+	if (!job || job.status === "done") return null;
+	const label = kind === "plugin" ? job.plugin?.label || job.plugin?.toolName || KIND_LABEL.plugin : KIND_LABEL[kind];
 
-	if (!job || job.status === "running") {
+	if (job.status === "running") {
 		return <DispatchActivityCard job={job} label={label} />;
 	}
 	// BYOK (owner, 2026-09-22): a job refused for missing models is INFO,
@@ -48,15 +48,14 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 	if (isProviderKeyRefusal(job.error)) {
 		return <DispatchRefusedCard label={label} line="needs a provider key" button="Add a key" />;
 	}
-	const failed = job.status === "error";
 	return (
 		<div
 			className="flex items-center gap-2 text-xs text-muted-foreground"
 			data-testid="dispatch-settled"
 		>
-			{failed ? <XIcon className="size-3.5 text-error" /> : <CheckIcon className="size-3.5" />}
+			<XIcon className="size-3.5 text-error" />
 			<span className="font-medium uppercase tracking-wide">{label}</span>
-			<span>{failed ? "failed" : "finished"}</span>
+			<span>failed</span>
 		</div>
 	);
 }
@@ -86,11 +85,16 @@ function DispatchRefusedCard({ label, line, button }: { label: string; line: str
 	);
 }
 
-function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: string }) {
-	// Elapsed from createdAt — jobs appear here only via the jobs feed (post-mount),
-	// so no SSR/hydration mismatch.
-	const elapsed =
-		job && job.createdAt ? Math.max(0, Math.round((Date.now() - Date.parse(job.createdAt)) / 1000)) : null;
+function DispatchActivityCard({ job, label }: { job: JobRecord; label: string }) {
+	const createdMs = Date.parse(job.createdAt);
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!Number.isFinite(createdMs)) return;
+		setNow(Date.now());
+		const timer = setInterval(() => setNow(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, [createdMs]);
+	const elapsed = Number.isFinite(createdMs) ? Math.max(0, Math.round((now - createdMs) / 1000)) : null;
 	return (
 		<div
 			className="rounded-xl border bg-card p-4 text-card-foreground"
@@ -105,14 +109,9 @@ function DispatchActivityCard({ job, label }: { job: JobRecord | null; label: st
 				{label}
 				{elapsed !== null && <span className="font-normal">· {elapsed}s</span>}
 			</div>
-			{job?.activity && (
+			{job.activity && (
 				<div className="mt-1 truncate text-sm text-muted-foreground" data-testid="dispatch-activity-line">
 					{job.activity}
-				</div>
-			)}
-			{!job && (
-				<div className="mt-1 text-sm text-muted-foreground" data-testid="dispatch-pending">
-					Dispatched…
 				</div>
 			)}
 		</div>

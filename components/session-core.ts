@@ -53,10 +53,11 @@ export interface SessionRecordSnapshot {
 	turnError?: string;
 	pluginQuestionAvailability?: PluginQuestionAvailability;
 	turnInFlight?: boolean;
+	title?: string;
 	turns?: TurnUsage[];
 	pricing?: SessionPricing;
 }
-export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "turns" | "pricing">;
+export type SessionStatsSnapshot = Pick<SessionRecordSnapshot, "title" | "turns" | "pricing">;
 
 export interface SessionRecordReadOptions {
 	adoption?: "replace" | "append" | "none";
@@ -368,7 +369,7 @@ export class SessionModel {
 	getState(): SessionState {
 		const live =
 			this.statusValue === "submitted" || this.statusValue === "streaming"
-				? { executions: this.executions, inFlight: true, streamingIds: this.streamingIds }
+				? { executions: this.executions, inFlight: true, streamingIds: this.streamingIds, activeMessageId: this.streamingMessageId }
 				: undefined;
 		const messages = this.nativeHistory();
 		const latest = failedResponseAtEnd(messages);
@@ -480,7 +481,7 @@ export class SessionModel {
 		return record;
 	}
 
-	/** Usage-only read. Observe canonical ordering without adopting a record or
+	/** Header read. Observe canonical ordering without adopting a record or
 	 * letting a stats response invalidate a pending transcript read. */
 	async readStats(signal?: AbortSignal): Promise<SessionStatsSnapshot | undefined> {
 		const ticket = ++this.canonicalIssued;
@@ -663,6 +664,7 @@ export class SessionModel {
 				const id = message.id ?? this.streamingMessageId ?? localId();
 				const withId = { ...message, id } as LhMessage;
 				if (agent.type === "message_end") {
+					this.streamingMessageId = null;
 					this.incompleteUsageIds.delete(id);
 					if (message.role === "assistant" && message.stopReason === "error") {
 						this.liveFailureId = id;
@@ -682,9 +684,6 @@ export class SessionModel {
 						const idx = this.tail.findIndex((m) => m.id === id);
 						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
 					});
-				}
-				if (agent.type === "message_end") {
-					this.streamingMessageId = null; // slot done — next start mints fresh
 				}
 				return true; // a message event is view work, even empty content
 			}
@@ -761,6 +760,7 @@ export class SessionModel {
 			// Thinking. Only the current owner can settle shared state.
 			if (this.consumeAbort === controller) {
 				this.streamingIds = new Set();
+				this.streamingMessageId = null;
 				this.executions = new Map();
 				if (sawDone) {
 					// Do not expose live annotations as canonical editor authority.

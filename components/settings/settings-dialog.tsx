@@ -526,7 +526,6 @@ export function SettingsDialogBody({
 										agent={record.agent}
 										fileAccessError={fileAccessError}
 										models={record.models}
-										graph={record.graph}
 										compaction={record.compaction}
 										onModelsChange={(next: ModelsSettings) =>
 											void write("models", next)

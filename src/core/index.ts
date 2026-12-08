@@ -16,6 +16,12 @@
  */
 
 export * from "./contracts.ts";
+export * from "./stacks.ts";
+export * from "./demo-math.ts";
+export { pdfParagraphs } from "./pdf-text.ts";
+export { matchMaterialParagraphs, materialSelection, searchMaterialParagraphs, type MaterialMatch } from "./material-matching.ts";
+export { sourceCandidates, sourceQuestion } from "./stack-source-question.ts";
+export type { StackPresentation } from "./stack-session.ts";
 export { embedLearnerImage } from "./learner-image-svg.ts";
 export * from "./ports.ts";
 export * from "./chains.ts";
@@ -42,6 +48,7 @@ export * from "./teach-slides.ts";
 export * from "./pending.ts";
 export * from "./prompt-segments.ts";
 export * from "./math-delims.ts";
+export { readContentSpans } from "./content-reader.ts";
 // Wave B (owner-approved 2026-09-26): the native record (LhMessage), the
 // and the input-events contract — all
 // pure logic, browser-safe.
@@ -103,6 +110,8 @@ export * from "./session-markdown.ts";
 // side-chat.ts (shared side conversations): ask-input validation,
 // thread lookup and the side model's lesson document. Pure, browser-safe.
 export * from "./side-chat.ts";
+export * from "./youtube.ts";
+export * from "./video-clip.ts";
 export * from "./plugins.ts";
 export * from "./plugin-questions.ts";
 export * from "./plugin-problems.ts";

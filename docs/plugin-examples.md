@@ -12,7 +12,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | [Hello plugin](../examples/plugins/hello-plugin/README.md) | Minimal starter; no build | Frontend activation, a view, explicit action placements, a host button/dialog and per-mount cleanup |
 | [UI Showcase](../plugins/ui-showcase/README.md) | Runnable Community developer gallery | All 15 public UI methods, controlled values, family-local Reset and overlay ownership |
 | [Flashcards](../plugins/flashcards/README.md) | Core source reference | A complete feature: knowledge/document input, durable worker outcomes, plugin-owned storage, tree, review surfaces and settings |
-| [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions and repeated practice submissions, controlled editors, processing observations and saved-result rendering |
+| [Coding questions](../plugins/coding-questions/README.md) | Core source reference | Teaching questions with saved grading observations, controlled editors, processing observations and saved-result rendering |
 | [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
 | [Rich code blocks](../plugins/rich-code-blocks/README.md) | Core source reference | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering |
 
@@ -143,15 +143,13 @@ Generation can incur configured-model cost when explicitly confirmed. Reviewing,
 manual writing and extra practice do not make model calls. Do not start generation
 merely to inspect these sources.
 
-### Coding questions: native teaching and practice contracts
+### Coding questions: native teaching questions
 
 Read the [README](../plugins/coding-questions/README.md),
-[question contract](plugin-question-contract.md) and [problem contract](plugin-problem-contract.md).
+and the [question contract](plugin-question-contract.md).
 
-1. [`src/contract.ts`](../plugins/coding-questions/src/contract.ts): separate
-   teaching/practice definitions, payload schemas and model-facing execution policy.
-2. [`src/backend.ts`](../plugins/coding-questions/src/backend.ts): `gradeAnswer`
-   and `processSubmission` registrations. Follow into
+1. [`src/contract.ts`](../plugins/coding-questions/src/contract.ts): teaching question definitions, payload schemas and model-facing execution policy.
+2. [`src/backend.ts`](../plugins/coding-questions/src/backend.ts): the `gradeAnswer` registration. Follow into
    [`src/runner.ts`](../plugins/coding-questions/src/runner.ts) for literal program
    arguments, working directories, output caps, cancellation and cleanup.
 3. [`src/main.ts`](../plugins/coding-questions/src/main.ts) and
@@ -170,8 +168,7 @@ Read the [README](../plugins/coding-questions/README.md),
 
 **Code execution is not sandboxed.** Learner and teacher test programs run with user
 permissions and inherited environment. Timeouts and temporary directories are not
-security isolation. Passing tests are observations, not automatic correctness or
-practice conclusion; the host's native lifecycle remains authoritative.
+security isolation. Passing tests supply grading observations. The host owns the question lifecycle.
 
 ### Drawing Pad: contextual actions and learner input preparation
 

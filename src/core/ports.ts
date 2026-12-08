@@ -9,6 +9,7 @@
  * adapters may import core; core NEVER imports an adapter.
  */
 
+import type { StackEvidence, StackFile, StackMap, StackMode, StackNode, StackPassage, StackProgress, StackRecord, StackSnapshot } from "./stacks.ts";
 import type { LhMessage } from "./native-messages.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
@@ -52,11 +53,33 @@ export interface PluginTaskRecordStore {
 
 // ─── ChatStore — the session record's home (data/chats) ─────────────────────
 
+export interface StackStore {
+	create(id: string, files: StackFile[]): StackRecord;
+	get(id: string): StackRecord | null;
+	update(id: string, apply: (stack: StackRecord) => StackRecord): StackRecord | null;
+	readSource(id: string, sourceId: string): Uint8Array;
+	/** The immutable, session-owned copy. Only declared sources can be opened. */
+	resolveSource(id: string, sourceId: string): string | null;
+	saveSources(id: string, files: StackFile[]): void;
+	saveNoteImage(id: string, bytes: Uint8Array): string;
+	readNoteImage(id: string, name: string): Uint8Array | null;
+	snapshot(id: string): StackSnapshot | null;
+	map(id: string): StackMap | null;
+	saveParentConnection(id: string, parent: StackNode, child: StackNode, explanation: string): string | null;
+	progress(id: string): StackProgress;
+	publish(id: string, map: StackMap, passages: StackPassage[]): boolean;
+	light(id: string, nodeIds: string[], evidence: StackEvidence): void;
+	deleteNode(id: string, nodeId: string): boolean;
+	delete(id: string): void;
+}
+
 export interface ChatStore {
 	/** Create a session record (persisted immediately). */
 	/** Create a session record; kind "practice" marks a practice session
 	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice"): ChatRecord;
+	createChat(title: string, kind?: "practice", stack?: true | StackMode): ChatRecord;
+	/** Create an untitled teaching session that will take its title from the plan. */
+	createStackChat(): ChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): ChatRecord | null;
 	/** All sessions, newest activity first (the sidebar's list view). */
@@ -82,6 +105,8 @@ export interface ChatStore {
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */
 	renameChat(id: string, title: string): ChatRecord;
+	/** Settle a new lesson's pending title. A manual rename takes precedence. */
+	finishPlanTitle(id: string, title?: string): void;
 	/** Delete the session record entirely (session-deletion wave 6, owner
 	 *  2026-09-22). False when the id is unknown. The graph-ledger purge and
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +
@@ -180,10 +205,15 @@ export interface CreateJobInit {
 	plugin?: PluginJobMetadata;
 	/** Saved on the job before its worker is spawned. */
 	input?: unknown;
+	/** Tutor message that anchors a visual requested from the selection toolbar. */
+	selectionSourceMessageId?: string;
+	/** Session-owned material source that anchors a demo in the reader. */
+	selectionSourceMaterialId?: string;
+	materialDemoAnchor?: JobRecord["materialDemoAnchor"];
 }
 
 /** Mergeable fields — identity (id, kind, chatId, toolCallId, createdAt) is immutable. */
-export type JobPatch = Partial<Omit<JobRecord, "id" | "kind" | "chatId" | "toolCallId" | "createdAt">>;
+export type JobPatch = Partial<Omit<JobRecord, "id" | "kind" | "chatId" | "toolCallId" | "createdAt" | "selectionSourceMessageId" | "selectionSourceMaterialId">>;
 
 /** Delivered animation videos (the animate job), one folder per session. */
 export interface AnimationStore {

@@ -9,7 +9,6 @@
 - [ImmutableJsonArray](#immutablejsonarray) — supporting declaration
 - [ImmutableJsonObject](#immutablejsonobject) — supporting declaration
 - [PluginBuiltinSubmissionAnswer](#pluginbuiltinsubmissionanswer)
-- [PluginProblemSubmissionImages](#pluginproblemsubmissionimages)
 - [PluginSubmission](#pluginsubmission)
 - [PluginSubmissionChannel](#pluginsubmissionchannel)
 - [PluginSubmissionContent](#pluginsubmissioncontent)
@@ -133,34 +132,6 @@ readonly confidence?: number;
 readonly images: readonly Readonly<ImageContent>[];
 ```
 
-## PluginProblemSubmissionImages
-
-Public SDK type, exported as `PluginProblemSubmissionImages`. Import with `import type`; the SDK has no runtime exports.
-
-```ts
-export interface PluginProblemSubmissionImages {
-    readonly submission?: readonly Readonly<ImageContent>[];
-    readonly thinking?: readonly Readonly<ImageContent>[];
-}
-```
-
-**Member index** (including nested object members; inherited members are defined in the linked base types):
-
-- [submission](#pluginproblemsubmissionimages-submission)
-- [thinking](#pluginproblemsubmissionimages-thinking)
-
-### PluginProblemSubmissionImages submission
-
-```ts
-readonly submission?: readonly Readonly<ImageContent>[];
-```
-
-### PluginProblemSubmissionImages thinking
-
-```ts
-readonly thinking?: readonly Readonly<ImageContent>[];
-```
-
 ## PluginSubmission
 
 Public SDK type, exported as `PluginSubmission`. Import with `import type`; the SDK has no runtime exports.
@@ -170,18 +141,10 @@ export type PluginSubmission = {
     readonly type: "text";
     readonly content: PluginSubmissionContent;
 } | {
-    readonly type: "thinking";
-    readonly content: PluginSubmissionContent;
-} | {
     readonly type: "answer";
     readonly answer: PluginBuiltinSubmissionAnswer;
     readonly thinking: PluginSubmissionContent;
     readonly readingThinking: PluginSubmissionContent;
-} | {
-    readonly type: "plugin-problem-submission";
-    readonly submission: ImmutableJson;
-    readonly submissionImages: readonly Readonly<ImageContent>[];
-    readonly thinking: PluginSubmissionContent;
 } | {
     readonly type: "plugin-question-answer";
     readonly answer: ImmutableJson;
@@ -195,13 +158,11 @@ export type PluginSubmission = {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [type](#pluginsubmission-type) — 5 signatures/variants
-- [content](#pluginsubmission-content) — 2 signatures/variants
+- [type](#pluginsubmission-type) — 3 signatures/variants
+- [content](#pluginsubmission-content)
 - [answer](#pluginsubmission-answer) — 2 signatures/variants
-- [thinking](#pluginsubmission-thinking) — 3 signatures/variants
+- [thinking](#pluginsubmission-thinking) — 2 signatures/variants
 - [readingThinking](#pluginsubmission-readingthinking) — 2 signatures/variants
-- [submission](#pluginsubmission-submission)
-- [submissionImages](#pluginsubmission-submissionimages)
 - [answerImages](#pluginsubmission-answerimages)
 
 ### PluginSubmission type
@@ -211,15 +172,7 @@ readonly type: "text";
 ```
 
 ```ts
-readonly type: "thinking";
-```
-
-```ts
 readonly type: "answer";
-```
-
-```ts
-readonly type: "plugin-problem-submission";
 ```
 
 ```ts
@@ -227,10 +180,6 @@ readonly type: "plugin-question-answer";
 ```
 
 ### PluginSubmission content
-
-```ts
-readonly content: PluginSubmissionContent;
-```
 
 ```ts
 readonly content: PluginSubmissionContent;
@@ -256,10 +205,6 @@ readonly thinking: PluginSubmissionContent;
 readonly thinking: PluginSubmissionContent;
 ```
 
-```ts
-readonly thinking: PluginSubmissionContent;
-```
-
 ### PluginSubmission readingThinking
 
 ```ts
@@ -268,18 +213,6 @@ readonly readingThinking: PluginSubmissionContent;
 
 ```ts
 readonly readingThinking: PluginSubmissionContent;
-```
-
-### PluginSubmission submission
-
-```ts
-readonly submission: ImmutableJson;
-```
-
-### PluginSubmission submissionImages
-
-```ts
-readonly submissionImages: readonly Readonly<ImageContent>[];
 ```
 
 ### PluginSubmission answerImages
@@ -293,7 +226,7 @@ readonly answerImages: readonly Readonly<ImageContent>[];
 Public SDK type, exported as `PluginSubmissionChannel`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export type PluginSubmissionChannel = "content" | "answer" | "submission" | "thinking" | "readingThinking";
+export type PluginSubmissionChannel = "content" | "answer" | "thinking" | "readingThinking";
 ```
 
 ## PluginSubmissionContent
@@ -492,30 +425,11 @@ export type PluginSubmissionTarget = SubmissionTargetBase & ({
         "content"
     ];
 } | {
-    readonly type: "thinking";
-    readonly channels: readonly [
-        "content"
-    ];
-    readonly problem: {
-        readonly occurrence: PluginSubmissionOccurrence;
-        readonly statement: string;
-    };
-} | {
     readonly type: "answer";
     readonly channels: readonly PluginSubmissionChannel[];
     readonly question: Immutable<ClientQuestion & {
         occurrence: PluginSubmissionOccurrence;
         questionType?: QuizQuestionType;
-    }>;
-} | {
-    readonly type: "plugin-problem-submission";
-    readonly channels: readonly [
-        "submission",
-        "thinking"
-    ];
-    readonly problem: Immutable<Pick<PluginProblemSnapshot, "problemId" | "pluginId" | "typeId" | "contractVersion" | "label"> & {
-        occurrence: PluginSubmissionOccurrence;
-        statement: string;
     }>;
 } | {
     readonly type: "plugin-question-answer";
@@ -524,15 +438,12 @@ export type PluginSubmissionTarget = SubmissionTargetBase & ({
 });
 ```
 
-**Related types:** [ClientQuestion](question-core.md#clientquestion), [Immutable](plugin-submissions.md#immutable), [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionSnapshot](plugin-questions.md#pluginquestionsnapshot), [PluginSubmissionChannel](plugin-submissions.md#pluginsubmissionchannel), [PluginSubmissionOccurrence](plugin-submissions.md#pluginsubmissionoccurrence), [QuizQuestionType](question-core.md#quizquestiontype), [SubmissionTargetBase](plugin-submissions.md#submissiontargetbase).
+**Related types:** [ClientQuestion](question-core.md#clientquestion), [Immutable](plugin-submissions.md#immutable), [PluginQuestionSnapshot](plugin-questions.md#pluginquestionsnapshot), [PluginSubmissionChannel](plugin-submissions.md#pluginsubmissionchannel), [PluginSubmissionOccurrence](plugin-submissions.md#pluginsubmissionoccurrence), [QuizQuestionType](question-core.md#quizquestiontype), [SubmissionTargetBase](plugin-submissions.md#submissiontargetbase).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [type](#pluginsubmissiontarget-type) — 5 signatures/variants
-- [channels](#pluginsubmissiontarget-channels) — 5 signatures/variants
-- [problem](#pluginsubmissiontarget-problem) — 2 signatures/variants
-- [problem.occurrence](#pluginsubmissiontarget-problemoccurrence)
-- [problem.statement](#pluginsubmissiontarget-problemstatement)
+- [type](#pluginsubmissiontarget-type) — 3 signatures/variants
+- [channels](#pluginsubmissiontarget-channels) — 3 signatures/variants
 - [question](#pluginsubmissiontarget-question) — 2 signatures/variants
 
 ### PluginSubmissionTarget type
@@ -542,15 +453,7 @@ readonly type: "text";
 ```
 
 ```ts
-readonly type: "thinking";
-```
-
-```ts
 readonly type: "answer";
-```
-
-```ts
-readonly type: "plugin-problem-submission";
 ```
 
 ```ts
@@ -566,52 +469,11 @@ readonly channels: readonly [
 ```
 
 ```ts
-readonly channels: readonly [
-    "content"
-];
-```
-
-```ts
 readonly channels: readonly PluginSubmissionChannel[];
 ```
 
 ```ts
-readonly channels: readonly [
-    "submission",
-    "thinking"
-];
-```
-
-```ts
 readonly channels: readonly PluginSubmissionChannel[];
-```
-
-### PluginSubmissionTarget problem
-
-```ts
-readonly problem: {
-    readonly occurrence: PluginSubmissionOccurrence;
-    readonly statement: string;
-};
-```
-
-```ts
-readonly problem: Immutable<Pick<PluginProblemSnapshot, "problemId" | "pluginId" | "typeId" | "contractVersion" | "label"> & {
-    occurrence: PluginSubmissionOccurrence;
-    statement: string;
-}>;
-```
-
-### PluginSubmissionTarget problem.occurrence
-
-```ts
-readonly occurrence: PluginSubmissionOccurrence;
-```
-
-### PluginSubmissionTarget problem.statement
-
-```ts
-readonly statement: string;
 ```
 
 ### PluginSubmissionTarget question
@@ -634,7 +496,7 @@ Supporting declaration used by a public type. This is not an additional runtime 
 ```ts
 type SubmissionTargetBase = {
     readonly sessionId: string;
-    readonly sessionKind: "teaching" | "practice";
+    readonly sessionKind: "teaching";
     readonly surfaceTarget: PluginSurfaceTarget;
 };
 ```
@@ -656,7 +518,7 @@ readonly sessionId: string;
 ### SubmissionTargetBase sessionKind
 
 ```ts
-readonly sessionKind: "teaching" | "practice";
+readonly sessionKind: "teaching";
 ```
 
 ### SubmissionTargetBase surfaceTarget

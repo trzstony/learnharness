@@ -5,6 +5,7 @@ import { MAX_IMPORT_BODY_BYTES } from "./lib/notes-import-limits.ts";
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string; homepage: string };
 
 const nextConfig: NextConfig = {
+	devIndicators: false,
 	// Public build metadata only; no new runtime Electron version API.
 	env: { LH_VERSION: pkg.version, LH_HOMEPAGE: pkg.homepage },
 	// Leave multipart headroom above the 25 MiB file allowance. This is a
@@ -51,6 +52,10 @@ const nextConfig: NextConfig = {
 	// stay intact, and the script guards against leaked data/keys.
 	outputFileTracingExcludes: {
 		"*": [
+			"node_modules/katex/LICENSE",
+			"node_modules/katex/dist/katex.min.js",
+			"node_modules/katex/dist/katex.min.css",
+			"node_modules/katex/dist/fonts/*.woff2",
 			"**/data/**/*",
 			"auth.json",
 			"chatgpt-credentials.json*",
@@ -71,6 +76,14 @@ const nextConfig: NextConfig = {
 	// import.meta.url resolution inside .next/dev chunks — the live smoke
 	// caught it; unit tests run unbundled and never see it.
 	outputFileTracingIncludes: {
+		"/pdf-reader-assets/**": [
+			"node_modules/pdfjs-dist/package.json",
+			"node_modules/pdfjs-dist/build/pdf.worker.min.mjs",
+			"node_modules/pdfjs-dist/cmaps/*.bcmap",
+			"node_modules/pdfjs-dist/wasm/{jbig2,openjpeg,qcms_bg}.wasm",
+			"node_modules/pdfjs-dist/wasm/{jbig2,openjpeg}_nowasm_fallback.js",
+			"node_modules/pdfjs-dist/iccs/*.icc",
+		],
 		"*": [
 			// The standalone trace omitted this entire runtime-imported directory
 			// in 0.3.0, so importing puppeteer-core failed before browser startup.

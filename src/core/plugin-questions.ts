@@ -130,7 +130,7 @@ export interface PluginQuestionCancellation {
 	/** Omitted only when the question is unreadable: explicit dismissal or protocol cancellation, with an exact occurrence binding. */
 	questionId?: string;
 	occurrence: PluginQuestionOccurrence;
-	reason: "dismissed" | "incompatible" | "unreadable-protocol";
+	reason: "dismissed" | "incompatible" | "unreadable-protocol" | "probe-removed";
 }
 
 export function preparePluginQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): PluginQuestionTypeDefinition<Q, A> {
@@ -503,7 +503,7 @@ function readAnswer(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQu
 function readCancellation(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQuestionCancellation | null {
 	try {
 		const saved = clonePluginQuestionJson(value);
-		if (!record(saved) || saved.kind !== "plugin-question-cancelled" || !["dismissed", "incompatible", "unreadable-protocol"].includes(saved.reason as string)) return null;
+		if (!record(saved) || saved.kind !== "plugin-question-cancelled" || !["dismissed", "incompatible", "unreadable-protocol", "probe-removed"].includes(saved.reason as string)) return null;
 		const occurrence = occurrenceOf(saved.occurrence);
 		if (!occurrence || (own(saved, "questionId") ? !text(saved.questionId) : saved.reason === "incompatible")) return null;
 		if (snapshot && (!samePluginQuestionOccurrence(occurrence, snapshot.occurrence) || (saved.questionId !== undefined && saved.questionId !== snapshot.questionId) || (saved.questionId === undefined && snapshot.questionId !== undefined))) return null;

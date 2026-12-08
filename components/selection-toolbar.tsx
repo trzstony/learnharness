@@ -12,12 +12,13 @@ import {
 	type RectLike, type SelectionActionPoint,
 } from "./selection-actions";
 
-/** One button on the toolbar. Cite is the first; side questions adds more. */
+/** One button on the selection toolbar. */
 export interface SelectionAction {
 	id: string;
 	label: string;
 	ariaLabel: string;
 	icon: LucideIcon;
+	iconOnly?: boolean;
 	/** A reason the action can't run for this selection (e.g. "Shorten
 	 *  selection"): shown instead of the label, button disabled. */
 	disabledLabel?: (capture: CapturedSelection) => string | null;
@@ -48,14 +49,15 @@ export function SelectionToolbarButtons({ capture, actions, onDone }: {
 						size="xs"
 						variant="outline"
 						disabled={disabled !== null}
-						aria-label={disabled ?? action.ariaLabel}
+						aria-label={action.iconOnly && disabled ? `${action.ariaLabel}. ${disabled}` : disabled ?? action.ariaLabel}
+						title={action.iconOnly ? disabled ?? action.ariaLabel : undefined}
 						className="bg-popover shadow-md dark:bg-popover dark:hover:bg-accent"
 						// Keep the learner's selection alive through the click.
 						onPointerDown={(event) => event.preventDefault()}
 						onClick={() => { if (runSelectionAction(action, capture)) onDone(); }}
 					>
 						<Icon aria-hidden="true" className="size-3.5" />
-						{disabled ?? action.label}
+						{!action.iconOnly && (disabled ?? action.label)}
 					</Button>
 				);
 			})}
@@ -103,7 +105,9 @@ function selectionVisible(range: Range, viewport: HTMLElement): boolean {
 }
 
 /** The floating toolbar over a tutor-text selection inside `viewport`. */
-export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement | null; actions: readonly SelectionAction[] }) {
+export function SelectionToolbar({ viewport, actions, sourceAttribute, zIndex }: {
+	viewport: HTMLElement | null; actions: readonly SelectionAction[]; sourceAttribute?: string; zIndex?: number;
+}) {
 	const controller = useOptionalInteractionLayers();
 	const [state, setState] = useState<{ capture: CapturedSelection; position: SelectionActionPoint } | null>(null);
 	const toolbarRef = useRef<HTMLDivElement>(null);
@@ -127,7 +131,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 		const unsubscribe = controller?.subscribe(() => { if (!eligible()) clear(); });
 		const update = (pointer: SelectionActionPoint | null) => {
 			if (!eligible()) { clear(); return; }
-			const capture = captureSelection(viewport, window.getSelection());
+			const capture = captureSelection(viewport, window.getSelection(), sourceAttribute);
 			if (!capture || !actionsRef.current.some((action) => action.visible(capture))) { clear(); return; }
 			const viewportRect = viewport.getBoundingClientRect();
 			if (!isSelectionRectVisible(capture.range.getBoundingClientRect(), [viewportRect]) || !selectionVisible(capture.range, viewport)) { clear(); return; }
@@ -172,7 +176,7 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 			observer.dispose();
 			observerRef.current = null;
 		};
-	}, [viewport, controller]);
+	}, [viewport, controller, sourceAttribute]);
 
 	if (!state) return null;
 	const done = () => {
@@ -186,8 +190,9 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 			role="toolbar"
 			aria-label="Selection actions"
 			data-testid="selection-toolbar"
+			data-selection-viewport={viewport?.id || undefined}
 			className="fixed z-50 flex max-w-[calc(100vw-1rem)] gap-1"
-			style={{ left: state.position.x, top: state.position.y }}
+			style={{ left: state.position.x, top: state.position.y, zIndex }}
 			onKeyDown={(event) => {
 				event.stopPropagation();
 				if (event.key === "Escape" && !event.nativeEvent.isComposing) {
@@ -202,6 +207,6 @@ export function SelectionToolbar({ viewport, actions }: { viewport: HTMLElement 
 				onSelect: capture => isInteractionScopeEligible(viewport, controller) && action.onSelect(capture),
 			}))} onDone={done} />
 		</div>,
-		document.body,
+		controller?.getPortalContainer(viewport) ?? document.body,
 	);
 }

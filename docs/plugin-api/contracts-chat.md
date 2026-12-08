@@ -153,11 +153,14 @@ Usage, images, plan state and side conversations are session-owned records.
 export interface ChatRecord {
     id: string;
     title: string;
+    pendingPlanTitle?: true;
     createdAt: string;
     updatedAt: string;
     messages: LhMessage[];
     imageSnapshots?: Record<string, ImageSnapshot>;
     kind?: ChatKind;
+    stack?: true;
+    stackMode?: StackMode;
     tree?: PlanTree;
     turns?: TurnUsage[];
     extractions?: ExtractionRunUsage[];
@@ -167,17 +170,20 @@ export interface ChatRecord {
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [TurnUsage](contracts-chat.md#turnusage).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [ChatSettings](contracts-chat.md#chatsettings), [ExtractionRunUsage](contracts-chat.md#extractionrunusage), [ImageSnapshot](contracts-chat.md#imagesnapshot), [LhMessage](native-messages.md#lhmessage), [PlanTree](contracts-plan.md#plantree), [SideChatThread](contracts-chat.md#sidechatthread), [StackMode](stacks.md#stackmode), [TurnUsage](contracts-chat.md#turnusage).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [id](#chatrecord-id)
 - [title](#chatrecord-title)
+- [pendingPlanTitle](#chatrecord-pendingplantitle)
 - [createdAt](#chatrecord-createdat)
 - [updatedAt](#chatrecord-updatedat)
 - [messages](#chatrecord-messages)
 - [imageSnapshots](#chatrecord-imagesnapshots)
 - [kind](#chatrecord-kind)
+- [stack](#chatrecord-stack)
+- [stackMode](#chatrecord-stackmode)
 - [tree](#chatrecord-tree)
 - [turns](#chatrecord-turns)
 - [extractions](#chatrecord-extractions)
@@ -195,6 +201,14 @@ id: string;
 
 ```ts
 title: string;
+```
+
+### ChatRecord pendingPlanTitle
+
+New lessons can adopt a title from their plan until named by the learner.
+
+```ts
+pendingPlanTitle?: true;
 ```
 
 ### ChatRecord createdAt
@@ -229,6 +243,20 @@ The session's kind; an absent field reads as teach.
 
 ```ts
 kind?: ChatKind;
+```
+
+### ChatRecord stack
+
+```ts
+stack?: true;
+```
+
+### ChatRecord stackMode
+
+Retained for reading sessions created before the single teaching flow.
+
+```ts
+stackMode?: StackMode;
 ```
 
 ### ChatRecord tree

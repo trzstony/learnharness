@@ -28,7 +28,7 @@ process.env.OPENROUTER_API_KEY = "test-key-presence-gate";
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 
 const { SessionModel } = await import("../components/session-core.ts");
-const { createPracticeAgent, createProberAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { clearTurnFailure, rememberTurnFailure, runningTurn, turnFailure } = await import("../src/server/turn-runs.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
@@ -330,10 +330,10 @@ describe("failed-response Retry (issue #110)", () => {
 		assertPreserved(recovered, chatStore.getChat(chat.id)!.messages);
 	});
 
-	for (const kind of ["prober", "teacher", "practice"] as const) {
+	for (const kind of ["prober", "teacher"] as const) {
 		it(`uses the same retained-history retry boundary for the ${kind}`, async () => {
 			const { engine, contexts } = scripted([() => fauxAssistantMessage("Recovered response.")]);
-			const chat = createConfiguredChat(`Test: ${kind} retry`, kind === "practice" ? "practice" : undefined);
+			const chat = createConfiguredChat(`Test: ${kind} retry`);
 			const before: LhMessage[] = [newUserMessage("hello")];
 			if (kind === "teacher") {
 				before.push({ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "probe-1" })], { stopReason: "toolUse" }), id: "probe-response" });
@@ -344,7 +344,6 @@ describe("failed-response Retry (issue #110)", () => {
 			const factory: AgentFactory = (opts) => {
 				assert.equal(opts.teaching, kind === "teacher");
 				assert.ok(opts.messages?.every((m) => m.role !== "assistant" || m.stopReason !== "error"));
-				if (kind === "practice") return createPracticeAgent({ chatId: chat.id, chatStore }, { ...opts, engine });
 				if (kind === "prober") return createProberAgent({ chatId: chat.id, chatStore, jobStore, deliver: () => {}, spawn: () => {} }, { ...opts, engine });
 				return createTeacherAgent(undefined, { ...opts, engine });
 			};

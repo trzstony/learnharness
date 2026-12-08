@@ -2,7 +2,6 @@ import {
 	clonePluginQuestionJson, freezePluginQuestionValue,
 	type PluginQuestionAnswerState, type PluginQuestionEditorHandle,
 	type PluginQuestionEditorKey, type PluginQuestionEditorProps,
-	type PluginProblemEditorHandle, type PluginProblemEditorProps,
 } from "../src/core/index.ts";
 
 export function controlledPluginAnswer(value: PluginQuestionAnswerState): PluginQuestionAnswerState {
@@ -10,7 +9,7 @@ export function controlledPluginAnswer(value: PluginQuestionAnswerState): Plugin
 	return value.status === "empty" ? Object.freeze({ status: "empty" }) : freezePluginQuestionValue({ status: value.status, value: clonePluginQuestionJson(value.value) });
 }
 type EditorHandle = Pick<PluginQuestionEditorHandle, "focus" | "dispose" | "handleKeyDown" | "appendTranscript"> & { update: unknown };
-/** Both question and practice editors use one generation/cleanup authority. */
+/** One generation owns the question editor and its cleanup. */
 function createEditorLease<P, H extends EditorHandle>(options: {
 	props(signal: AbortSignal, onChange: (state: PluginQuestionAnswerState) => void): P;
 	update(handle: H, state: PluginQuestionAnswerState, active: boolean): void;
@@ -63,16 +62,4 @@ export function createQuestionEditorLease(options: {
 		update: (handle, answer, active) => handle.update({ answer, active }),
 	});
 }
-export function createProblemEditorLease(options: {
-	props: PluginProblemEditorProps;
-	publish(state: PluginQuestionAnswerState): void;
-	changed(): void;
-	failed(): void;
-}) {
-	return createEditorLease<PluginProblemEditorProps, PluginProblemEditorHandle>({ ...options,
-		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
-		update: (handle, submission, active) => handle.update({ submission, active }),
-	});
-}
 export type QuestionEditorLease = ReturnType<typeof createQuestionEditorLease>;
-export type ProblemEditorLease = ReturnType<typeof createProblemEditorLease>;

@@ -23,6 +23,7 @@ export interface ClientQuestion {
     id: string;
     kind: QuestionKind;
     question: string;
+    figure?: string;
     context?: string;
     mode: QuestionMode;
     options: QuizOption[];
@@ -36,6 +37,7 @@ export interface ClientQuestion {
 - [id](#clientquestion-id)
 - [kind](#clientquestion-kind)
 - [question](#clientquestion-question)
+- [figure](#clientquestion-figure)
 - [context](#clientquestion-context)
 - [mode](#clientquestion-mode)
 - [options](#clientquestion-options)
@@ -56,6 +58,14 @@ kind: QuestionKind;
 
 ```ts
 question: string;
+```
+
+### ClientQuestion figure
+
+Inline SVG picture under the question (visual checks).
+
+```ts
+figure?: string;
 ```
 
 ### ClientQuestion context
@@ -114,6 +124,7 @@ export interface QuizOption {
     label: string;
     value: string;
     description?: string;
+    figure?: string;
 }
 ```
 
@@ -122,6 +133,7 @@ export interface QuizOption {
 - [label](#quizoption-label)
 - [value](#quizoption-value)
 - [description](#quizoption-description)
+- [figure](#quizoption-figure)
 
 ### QuizOption label
 
@@ -139,6 +151,14 @@ value: string;
 
 ```ts
 description?: string;
+```
+
+### QuizOption figure
+
+A small inline SVG picture of this choice (visual checks).
+
+```ts
+figure?: string;
 ```
 
 ## QuizQuestionType

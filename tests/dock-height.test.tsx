@@ -34,7 +34,6 @@ Object.assign(globalThis, {
 // renderer graph can transitively import chat.tsx and dock-height.ts. A static
 // dock import would select the hook's SSR effect before this setup ever runs.
 const { QuestionDock } = await import("../components/question-dock.tsx");
-const { PracticeDock } = await import("../components/practice-dock.tsx");
 const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel } = await import("../components/dock-height.ts");
 
 const normal = {
@@ -151,8 +150,8 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "offsetWidth", { configu
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollHeight", { configurable: true, get() { return Number(this.dataset.scrollHeight ?? 0); } });
 
 const ignoreHeight = () => {};
-function Fixture({ expanded = true, practice = false, enabled = true, inspected, onHeight = ignoreHeight, onLayout }: {
-	expanded?: boolean; practice?: boolean; enabled?: boolean; inspected?: (block: HTMLDivElement) => void;
+function Fixture({ expanded = true, alternate = false, enabled = true, inspected, onHeight = ignoreHeight, onLayout }: {
+	expanded?: boolean; alternate?: boolean; enabled?: boolean; inspected?: (block: HTMLDivElement) => void;
 	onHeight?: (height: number) => void;
 	onLayout?: () => void;
 }) {
@@ -164,15 +163,14 @@ function Fixture({ expanded = true, practice = false, enabled = true, inspected,
 	const contentRef = useRef<HTMLDivElement>(null);
 	const [inset, setInset] = useState(0);
 	useDockHeight({ scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
-		expanded, enabled, mode: practice ? "practice:p1" : "question:q1", onScrollbarInset: setInset, onHeight, onLayout });
+		expanded, enabled, mode: alternate ? "alternate:p1" : "question:q1", onScrollbarInset: setInset, onHeight, onLayout });
 	// Like DockOverlay's later morph/reserve layout effect: constraints must
 	// already be applied in this same commit, not an after-paint correction.
 	useLayoutEffect(() => { if (blockRef.current) inspected?.(blockRef.current); });
 	return <><div ref={scrollRef} data-part="column" /><div ref={blockRef} data-part="block" data-inset={inset}>
 		<div ref={viewportRef} data-part="viewport"><div ref={bodyRef} data-part="body">
-			<div ref={shellRef} data-part="shell"><div ref={contentRef} data-part="content" key={practice ? "practice" : "question"}>
-				{practice ? <PracticeDock problemCallId="p1" input={{ statement: "Long practice problem" }} expanded={expanded} onExpand={() => {}} onSubmit={() => {}} />
-					: <QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}} />}
+			<div ref={shellRef} data-part="shell"><div ref={contentRef} data-part="content" key={alternate ? "alternate" : "question"}>
+				<QuestionDock toolName="probe" toolCallId="q1" input={{ question: "Long teaching question", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." }} expanded={expanded} dictationClaim={false} onExpand={() => {}} onSubmit={() => {}} />
 			</div></div>
 		</div></div><div data-testid="toolbar" />
 	</div></>;
@@ -188,7 +186,7 @@ async function withFixture(run: (host: HTMLElement, render: (props?: React.Compo
 }
 const part = (host: HTMLElement, name: string) => host.querySelector<HTMLElement>(`[data-part="${name}"]`)!;
 
-describe("measured question/practice DOM and observer lifecycle", () => {
+describe("measured question DOM and observer lifecycle", () => {
 	it("applies constraints before the morph layout effect and handles classic scrollbar insets", async () => {
 		await withFixture(async (host, render) => {
 			await render({ inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "406px") });
@@ -214,19 +212,6 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			assert.equal(part(host, "viewport").style.overflowY, "visible");
 			resetSizes();
 			await render({ expanded: true, inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "406px") });
-		});
-	});
-	it("reconnects to practice's newly mounted question after collapsing and revealing", async () => {
-		await withFixture(async (host, render) => {
-			Object.assign(sizes, { block: 104, viewport: 44, body: 44, shell: 44, content: 42 });
-			await render({ practice: true, expanded: false });
-			const collapsedObserver = observers.at(-1)!;
-			assert.equal(host.querySelector('[data-dock-scroll-area]'), null);
-			resetSizes();
-			await render({ practice: true, expanded: true });
-			assert.equal(collapsedObserver.disconnected, true);
-			assert.ok(observers.at(-1)!.elements.has(host.querySelector('[data-dock-scroll-area]')!));
-			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "406px");
 		});
 	});
 	it("intentionally uncaps the question for a short window, then restores the measured cap on growth", async () => {
@@ -274,7 +259,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			await render();
 			const previous = observers.at(-1)!;
 			const oldContent = part(host, "content");
-			await render({ practice: true });
+			await render({ alternate: true });
 			assert.equal(previous.disconnected, true);
 			assert.notEqual(part(host, "content"), oldContent);
 			assert.ok(observers.at(-1)!.elements.has(part(host, "content")));
@@ -308,7 +293,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			const onLayout = () => { count++; };
 			await render({ onLayout });
 			old = observers.at(-1)!;
-			await render({ practice: true, onLayout });
+			await render({ alternate: true, onLayout });
 			current = observers.at(-1)!;
 			const before = count;
 			await act(async () => old.callback());

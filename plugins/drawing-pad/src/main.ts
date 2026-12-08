@@ -1,7 +1,6 @@
 import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginSettingsSchema, PluginSurfaceProps, PluginWidgetHandle } from "learnharness-plugin-api";
 import { abortable } from "./abort.ts";
 import { exportSheet } from "./capture.ts";
-import { acceptedPoseKeys, occurrenceKey, parsePoseResponse } from "./poses.ts";
 import { colorError, imageScaleError, parseSettings, type Settings } from "./settings.ts";
 import { mountSheet, type MountedSheet } from "./sheet.ts";
 import { Sheets, type SessionSheet } from "./state.ts";
@@ -26,13 +25,12 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   // No route parsing or global-current-session inference is used for targeting.
   const pageSessions = new Map<string, string>();
   // Everything the host reads from this plugin: the Draw label (pending),
-  // hasPendingInput (pending, plus seenPoses for practice problem targets).
   // Undo/tool shortcut predicates are evaluated at invocation, not on refresh.
   let hostKey: string | undefined;
   const sheets = new Sheets(reason => {
     if (disposed || ctx.signal.aborted || reason === "camera" || reason === "tool") return;
     const key = [...sheets.sessions.values()].map(state => `${state.id}:${sheets.pending(state) ? 1 : 0}:${state.draft ? 1 : 0}:` +
-      `${state.draft?.strokes.length ? 1 : 0}:${state.seenPoses.size}`).join("|");
+      `${state.draft?.strokes.length ? 1 : 0}`).join("|");
     if (key !== hostKey) { hostKey = key; ctx.refreshActions(); ctx.refreshSubmissions(); }
     if (reason === "sheet" && current && [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== appPalette().key))
       void refreshPalette().catch(report);
@@ -46,11 +44,9 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }
   function toggle(context: SessionAction): void {
     if (!context.view) throw new Error("This LearnHarness build does not expose the session view context required by Drawing Pad.");
-    const hadState = sheets.sessions.has(context.sessionId);
     const state = sheets.session(context.sessionId, context.kind);
     const wasOpen = open?.session === state;
     pageSessions.set(ctx.app.pathname(), state.id);
-    sheets.observePoses(state, acceptedPoseKeys(context.view.messages), !hadState);
     if (wasOpen) { if (open?.session === state) close(open); return; }
     if (open) close(open);
     // Acceptance can empty a sheet while it is closed. Apply the same empty-
@@ -83,7 +79,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }
   const action: PluginAction = {
     id: "draw", icon: PEN,
-    shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+d" },
+    shortcut: { scope: { sessions: ["teaching"] }, defaultBinding: "mod+shift+d" },
     // A readonly string accessor uses public pathname + our click-time mapping;
     // no state capture occurs in disabled/render-time predicates.
     get name() {
@@ -101,19 +97,19 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }
   const undoAction: PluginAction = {
     id: "undo", name: "Undo drawing",
-    shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+z" },
+    shortcut: { scope: { sessions: ["teaching"] }, defaultBinding: "mod+z" },
     disabled: context => !editingPad(context)?.canUndo(),
     run(context) { editingPad(context)?.undo(); },
   };
   const toggleToolsAction: PluginAction = {
     id: "toggle-pen-eraser", name: "Toggle pen/eraser",
-    shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+e" },
+    shortcut: { scope: { sessions: ["teaching"] }, defaultBinding: "mod+shift+e" },
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.togglePenEraser(); },
   };
   const handAction: PluginAction = {
     id: "hand", name: "Hand",
-    shortcut: { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+h" },
+    shortcut: { scope: { sessions: ["teaching"] }, defaultBinding: "mod+shift+h" },
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.selectHand(); },
   };
@@ -170,13 +166,6 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     });
     return settingsRead;
   }
-  async function refreshPoses(state: SessionSheet, signal: AbortSignal): Promise<void> {
-    const ticket = ++state.readTicket;
-    const value = await abortable(ctx.call("get-session-poses", { sessionId: state.id }), signal);
-    signal.throwIfAborted();
-    if (disposed || sheets.sessions.get(state.id) !== state || ticket !== state.readTicket) return;
-    sheets.observePoses(state, parsePoseResponse(value, state.id));
-  }
   const report = (error: unknown) => { if (!disposed && !ctx.signal.aborted) console.error("Drawing Pad resync failed; retaining existing work.", error); };
   const dispose = () => {
     if (disposed) return;
@@ -190,14 +179,8 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   cleanups.push(ctx.onNotification(event => {
     if (event.pluginId === ctx.manifest.id && event.topic === "settings-changed") applySettings(event.data);
   }));
-  cleanups.push(ctx.onAppEvent(event => {
-    if (event.type !== "turn-settled" && event.type !== "record-changed") return;
-    const state = sheets.sessions.get(event.chatId);
-    if (state?.kind === "practice") void refreshPoses(state, ctx.signal).catch(report);
-  }));
   cleanups.push(ctx.onResync(() => {
     void refreshSettings().catch(report);
-    for (const state of sheets.sessions.values()) if (state.kind === "practice") void refreshPoses(state, ctx.signal).catch(report);
   }));
   if (typeof document !== "undefined" && typeof MutationObserver !== "undefined") {
     const observer = new MutationObserver(() => { void refreshPalette().catch(report); });
@@ -211,27 +194,19 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     cleanups.push(ctx.registerAction(undoAction));
     cleanups.push(ctx.registerAction(toggleToolsAction));
     cleanups.push(ctx.registerAction(handAction));
-    cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"] }));
+    cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching"] }));
     cleanups.push(ctx.registerSubmissionInterceptor({
       id: "drawing", priority: 0,
       hasPendingInput(target) {
         const state = sheets.sessions.get(target.sessionId);
         if (!state || !sheets.pending(state)) return false;
-        if (state.kind === "practice" && (target.type === "thinking" || target.type === "plugin-problem-submission") &&
-          !state.seenPoses.has(occurrenceKey(target.problem.occurrence))) return false;
-        return target.type === "text" || target.type === "thinking" || (target.type === "answer" && target.question.mode === "text");
+        return target.type === "text" || (target.type === "answer" && target.question.mode === "text");
       },
       async intercept(input, context) {
         const state = sheets.sessions.get(context.sessionId);
         if (!state) return;
         context.signal.throwIfAborted();
         if (open?.session === state) open.mounted?.flush();
-        if (state.kind === "practice") {
-          sheets.observePoses(state, acceptedPoseKeys(context.messages));
-          await refreshPoses(state, context.signal);
-        }
-        // Pose reads and palette rendering are asynchronous. Recheck the live
-        // palette after the last await, immediately before freezing the attempt.
         do {
           await abortable(refreshPalette(), context.signal);
           paletteController.signal.throwIfAborted();

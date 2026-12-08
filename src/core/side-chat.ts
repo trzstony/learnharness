@@ -2,10 +2,8 @@
  * SIDE QUESTIONS: #487's durable threads and quoted visible-lesson model
  * context, combined with #451's shared floating companion and selection.
  *
- * One explanation and its associated question share a tool-less helper
- * conversation. UI history lives in `ChatRecord.sideChats`; main requests
- * append every thread's newly observed exchanges to native history. Published
- * text never changes; later replies and continuations arrive as new entries.
+ * One explanation and its associated question share a temporary tool-less
+ * helper conversation while the Ask panel is open.
  *
  * This module is the pure half: input validation, thread lookup, and the
  * side model's view of the lesson. The lesson is handed over as a QUOTED
@@ -161,6 +159,7 @@ function sideDeliveryLedger(messages: readonly LhMessage[]) {
 export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "sideChats">, after: readonly LhMessage[] = record.messages): LhMarkerMessage[] {
 	const { delivered, revisions } = sideDeliveryLedger(after);
 	const present = new Set(after.map((message) => message.id));
+	const materialThreads = new Set(record.sideChats?.filter(thread => thread.anchor.material).map(thread => thread.id));
 	const changes: { threadId: string; message: SideChatMessage; previous?: SideChatMessage }[] = [];
 	for (const thread of record.sideChats ?? []) {
 		const previous = delivered.get(thread.id);
@@ -186,7 +185,8 @@ export function sideConversationEntries(record: Pick<ChatRecord, "messages" | "s
 		const text = !previous ? message.text : extendsPrevious ? message.text.slice(previous.text.length) : message.text;
 		const label = message.role === "user" ? "Learner" : "Helper";
 		const kind = !previous ? "" : previous.text === message.text ? " (reply status update)" : extendsPrevious ? " (continued reply)" : " (updated wording of the earlier reply)";
-		const quoted = !previous ? (message.quotes ?? []).map((quote) => `Quoted tutor passage:\n${quote}`).join("\n\n") : "";
+		const origin = materialThreads.has(threadId) ? "material" : "tutor";
+		const quoted = !previous ? (message.quotes ?? []).map((quote) => `Quoted ${origin} passage:\n${quote}`).join("\n\n") : "";
 		const status = message.pending ? "\n[This helper reply is still generating; later text will arrive in a subsequent update.]" :
 			message.stopped ? "\n[The learner stopped this helper reply; it is incomplete.]" :
 			message.error !== undefined ? "\n[This helper reply failed or was interrupted; any recorded text is incomplete.]" :
@@ -219,11 +219,15 @@ export class SideChatInputError extends Error {}
  *  last answer (threadId + retry, no text). */
 export interface SideAskInput {
 	threadId?: string;
+	conversationId?: string;
 	anchor?: SideChatAnchor;
+	material?: SideMaterialSelection;
+	stackNote?: string;
 	text: string;
 	quotes: string[];
 	quoteCitations?: string[];
 	retry?: boolean;
+	mode?: "youtube";
 	/** Stable across an uncertain POST retry: never generate twice for one ask. */
 	requestId?: string;
 	/** Current unsubmitted working; reference context, not a submitted answer. */
@@ -231,6 +235,24 @@ export interface SideAskInput {
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+export type SideMaterialSelection = NonNullable<SideChatAnchor["material"]> & { context: string };
+
+export function sideMaterialSegmentId({ sourceId, page, block }: SideMaterialSelection): string {
+	return `material_${sourceId}_${page ?? "text"}_${block}`;
+}
+
+function parseSideMaterial(raw: unknown): SideMaterialSelection {
+	if (!raw || typeof raw !== "object") throw new SideChatInputError("Select text in the original material.");
+	const { sourceId, page, block, context } = raw as Record<string, unknown>;
+	if (typeof sourceId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(sourceId) ||
+		typeof block !== "number" || !Number.isSafeInteger(block) || block < 0 ||
+		(page !== undefined && (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1 || block < 1)) ||
+		typeof context !== "string" || !context.trim() || context.length > SIDE_QUOTE_MAX_CHARS) {
+		throw new SideChatInputError("The selected material location is invalid.");
+	}
+	return { sourceId, page, block, context };
+}
 
 function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max)}…` : text;
@@ -260,8 +282,11 @@ export function parseSideAskInput(raw: unknown): SideAskInput {
 	if (!raw || typeof raw !== "object") throw new SideChatInputError("body must be an object");
 	const body = raw as Record<string, unknown>;
 	if (body.requestId !== undefined && (typeof body.requestId !== "string" || !ID_RE.test(body.requestId))) throw new SideChatInputError("requestId is invalid");
+	if (body.conversationId !== undefined && (typeof body.conversationId !== "string" || !/^side_[a-f0-9]{32}$/.test(body.conversationId) || body.threadId !== undefined)) throw new SideChatInputError("conversationId is invalid");
 	if (body.working !== undefined && (typeof body.working !== "string" || body.working.length > SIDE_QUESTION_MAX_CHARS)) throw new SideChatInputError("working is invalid or too long");
-	const extra = { ...(typeof body.requestId === "string" ? { requestId: body.requestId } : {}), ...(typeof body.working === "string" ? { working: body.working } : {}) };
+	if (body.mode !== undefined && body.mode !== "youtube") throw new SideChatInputError("mode is invalid");
+	const extra = { ...(typeof body.requestId === "string" ? { requestId: body.requestId } : {}), ...(typeof body.working === "string" ? { working: body.working } : {}),
+		...(typeof body.conversationId === "string" ? { conversationId: body.conversationId } : {}) };
 	if (body.retry === true) {
 		if (typeof body.threadId !== "string" || !ID_RE.test(body.threadId)) throw new SideChatInputError("retry needs a valid threadId");
 		return { threadId: body.threadId, text: "", quotes: [], retry: true, ...extra };
@@ -284,13 +309,27 @@ export function parseSideAskInput(raw: unknown): SideAskInput {
 		}
 	}
 	const references = quoteCitations === undefined ? {} : { quoteCitations: quoteCitations as string[] };
+	const mode = body.mode === "youtube" ? { mode: "youtube" as const } : {};
 	const threadId = body.threadId;
+	if (body.stackNote !== undefined) {
+		if (typeof body.stackNote !== "string" || !body.stackNote.trim() || body.stackNote.length > SIDE_QUOTE_MAX_CHARS ||
+			!extra.conversationId || body.material !== undefined || body.anchor !== undefined || threadId !== undefined || quoteCitations !== undefined || !quotes.length) {
+			throw new SideChatInputError("A note question needs its selected text and map item.");
+		}
+		return { stackNote: body.stackNote, text, quotes: quotes.map(q => clip(q, SIDE_QUOTE_MAX_CHARS)), ...extra, ...mode };
+	}
+	if (body.material !== undefined) {
+		if (body.anchor !== undefined || threadId !== undefined || quoteCitations !== undefined || !quotes.length) {
+			throw new SideChatInputError("A material question needs its selected text and source location.");
+		}
+		return { material: parseSideMaterial(body.material), text, quotes: quotes.map(q => clip(q, SIDE_QUOTE_MAX_CHARS)), ...extra, ...mode };
+	}
 	if (threadId !== undefined) {
 		if (typeof threadId !== "string" || !ID_RE.test(threadId)) throw new SideChatInputError("threadId is invalid");
-		return { threadId, text, quotes: quotes.map((q) => clip(q, SIDE_QUOTE_MAX_CHARS)), ...extra, ...references };
+		return { threadId, text, quotes: quotes.map((q) => clip(q, SIDE_QUOTE_MAX_CHARS)), ...extra, ...references, ...mode };
 	}
 	if (body.anchor === undefined) throw new SideChatInputError("either threadId or anchor is required");
-	return { anchor: parseSideAnchor(body.anchor), text, quotes: quotes.map((q) => clip(q, SIDE_QUOTE_MAX_CHARS)), ...extra, ...references };
+	return { anchor: parseSideAnchor(body.anchor), text, quotes: quotes.map((q) => clip(q, SIDE_QUOTE_MAX_CHARS)), ...extra, ...references, ...mode };
 }
 
 /** Parse the window-state body ({open: boolean}). */
@@ -595,7 +634,7 @@ export function sideChatModelTurns(thread: SideChatThread, lessonDocument: strin
 			if (i === 0) {
 				parts.push(
 					`<lesson>\n${lessonDocument || "(The session has no teaching content yet.)"}\n</lesson>`,
-					`The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`,
+					`The learner opened this side question on the following passage of the ${thread.anchor.stackNote ? "map note" : thread.anchor.material ? "original material" : "lesson"}:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`,
 				);
 			}
 			const quotes = quoteBlocks(message.quotes);

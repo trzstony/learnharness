@@ -151,7 +151,7 @@ visible warning without losing its unrelated backend/view. Captured tool executi
 are revocable; unregister affects future loadouts. Native calls/results use the existing
 runner/history, not a plugin-specific conversation framework.
 
-Teaching questions and practice problems deliberately use different native authorities:
+Teaching questions use the native question lifecycle.
 
 - **Questions:** a frozen per-turn registry and pose ledger attest successful execution.
   App-only `lhQuestions` metadata binds saved contracts to exact assistant occurrences;
@@ -160,18 +160,11 @@ Teaching questions and practice problems deliberately use different native autho
   grading requirements govern answers. Validate → optional grade → save → continue;
   grading observations/errors do not fabricate native correctness. Required unavailable
   implementations keep pending input unavailable. See the [question contract](plugin-question-contract.md).
-- **Practice:** accepted pose acknowledgement details contain `pluginProblem`; native
-  acknowledgements already persist, so no second question ledger is needed. Native and
-  plugin poses share one active-problem gate and the existing `conclude` assessment.
-  Each submission validates, optionally processes, saves observations and continues.
-  Missing/incompatible implementations leave the problem active but unavailable, with
-  native dismissal; no text-editor fallback. See the [problem contract](plugin-problem-contract.md).
-
-Grading/processing run inside the existing inline turn-preparation owner, not a new job,
+Grading runs inside the existing inline turn-preparation owner, not a new job,
 queue or model pass. Identity/registration checks after awaits prevent late saves.
 Explicit Stop/revocation aborts cooperatively and retains ownership until the callback
 settles. HTTP disconnect/navigation alone does not cancel admitted server work. Historical
-projection/retry/remount never recomputes saved grading/processing.
+projection/retry/remount never recomputes saved grading.
 
 ## Submission preparation, images and view snapshots
 

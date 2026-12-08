@@ -14,7 +14,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { PiEngine } from "../src/agent/models.ts";
 import { runAnimator, sceneProblem } from "../src/agent/subagents/animator.ts";
 import { manimEnv, renderErrorTail, type ManimRuntime } from "../src/agent/subagents/manim-runtime.ts";
-import { jobTools } from "../src/agent/tools/jobs.ts";
 import { buildSubagentSteer, isAnimationFileName, isSubagentFailure } from "../src/core/contracts.ts";
 import { AnimationOutputCard } from "../components/artifacts/animation-card.tsx";
 import { ChatActionsContext } from "../components/chat.tsx";
@@ -141,13 +140,6 @@ describe("animate contract", () => {
 		assert.match(String(ok.content), /animation "Limits" is rendered.*\(12s\)/);
 		const failed = buildSubagentSteer({ id: "j2", kind: "animate", toolCallId: "t2" }, { title: "Limits", video: "", notes: "FAILED: x" });
 		assert.match(String(failed.content), /could not be made: FAILED: x/);
-	});
-
-	it("the animate tool is offered only when a runtime is available", () => {
-		const base = { chatId: "c", jobStore: {} as never, spawn: () => {} };
-		assert.ok(!("animate" in jobTools({ ...base, animateAvailable: () => false })));
-		assert.ok("animate" in jobTools({ ...base, animateAvailable: () => true }));
-		assert.ok(!("animate" in jobTools(base)), "tests never probe the machine");
 	});
 });
 

@@ -13,7 +13,7 @@ import { after, describe, it } from "node:test";
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-side-chat-"));
 process.env.LH_DATA_DIR = TMP_DATA;
 
-const { chatStore } = await import("../src/store/chats.ts");
+const { chatStore, discardSavedSideQuestions } = await import("../src/store/chats.ts");
 const { createSideChatService } = await import("../src/server/side-chat.ts");
 const { composeSideChatInstructions } = await import("../src/agent/side-chat.ts");
 const { subscribe } = await import("../src/core/events.ts");
@@ -21,6 +21,7 @@ const core = await import("../src/core/index.ts");
 import { createFauxCore, fauxAssistantMessage, type AssistantMessage, type ToolCall, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { LhMessage, SideChatAnchor, SideChatThread, QuestionAnswerData } from "../src/core/index.ts";
 import type { PiEngine } from "../src/agent/models.ts";
+import type { SearchProvider } from "../src/core/search.ts";
 
 const {
 	parseSideAskInput,
@@ -349,6 +350,21 @@ describe("side store seam", () => {
 		assert.equal(chatStore.getChat(chat.id)!.sideChats, undefined);
 		assert.equal(chatStore.updateSideChats("chat_missing", (t) => t), null);
 	});
+	it("removes legacy Ask data while preserving the lesson and repairing its compaction boundary", () => {
+		const chat = chatStore.createChat("Legacy Ask cleanup");
+		const user = newUserMessage("Main lesson input");
+		const marker: LhMessage = { id: "side-marker", role: "custom", customType: "side-question", content: "Old Ask exchange", details: null, display: false, timestamp: 2 };
+		const lesson = assistant([text("Main lesson reply")]);
+		const details = { firstKeptMessageId: marker.id, tokensBefore: 100, model: "test", at: "2026-11-05T00:00:00Z" };
+		const compaction = newCompactionMarker("Existing lesson summary", details);
+		chatStore.saveMessages(chat.id, [user, marker, lesson, compaction]);
+		chatStore.updateSideChats(chat.id, () => [{ id: "side_old", anchor: { messageId: lesson.id, partId: lesson.id + "-t0", blockIndex: 0, blockText: "Main lesson reply" }, open: false, createdAt: "", messages: [] }]);
+		assert.equal(discardSavedSideQuestions(), 1);
+		const saved = chatStore.getChat(chat.id)!;
+		assert.equal(saved.sideChats, undefined);
+		assert.deepEqual(saved.messages, [user, lesson, { ...compaction, details: { ...details, firstKeptMessageId: lesson.id } }]);
+		assert.equal(discardSavedSideQuestions(), 0);
+	});
 });
 
 // ── the service, end to end on the faux provider ────────────────────────────
@@ -368,7 +384,7 @@ async function readAll(res: Response): Promise<Ndjson[]> {
 		.map((l) => JSON.parse(l) as Ndjson);
 }
 
-function setup(opts: { tokensPerSecond?: number } = {}) {
+function setup(opts: { tokensPerSecond?: number; searchProvider?: () => SearchProvider | null; withMaterial?: boolean; stackNote?: (key: string) => string | undefined } = {}) {
 	const faux = createFauxCore({ tokensPerSecond: opts.tokensPerSecond });
 	const engine: PiEngine = { model: faux.getModel(), streamFn: faux.streamSimple };
 	const contexts: TranscriptContext[] = [];
@@ -377,6 +393,10 @@ function setup(opts: { tokensPerSecond?: number } = {}) {
 		chatStore,
 		engineFor: async () => refusal ?? engine,
 		instructions: () => "SIDE-INSTRUCTIONS",
+		searchProvider: opts.searchProvider,
+		materialSource: (chatId, sourceId) => opts.withMaterial && chatId === chat.id && sourceId === "material_file"
+			? { id: sourceId, title: "Relativity notes", kind: "pdf", format: "pdf" } : undefined,
+		stackNote: (chatId, key) => chatId === chat.id ? opts.stackNote?.(key) : undefined,
 	});
 	const chat = chatStore.createChat("side");
 	const prose = assistant([text("First paragraph.\n\nSecond paragraph."), call("q9", "quiz", QUIZ_ARGS)]);
@@ -393,7 +413,105 @@ function setup(opts: { tokensPerSecond?: number } = {}) {
 }
 
 describe("side chat service", () => {
-	it("answers a first question: NDJSON wire, saved thread, usage, events, untouched messages", async () => {
+	it("answers about a saved map note and discards its follow-ups on close", async () => {
+		const key = JSON.stringify(["node", "twin"]);
+		const f = setup({ stackNote: candidate => candidate === key ? "Twin paradox\n\nTwo worldlines begin and end at the same events." : undefined });
+		const request = { stackNote: key, conversationId: "side_0123456789abcdef0123456789abcdef", text: "Why straight?", quotes: ["Two worldlines"] };
+		assert.throws(() => parseSideAskInput({ ...request, quotes: [] }), SideChatInputError);
+		assert.equal((await f.service.ask(f.chatId, parseSideAskInput({ ...request, stackNote: "unknown" }))).status, 404);
+		f.answer("The inertial worldline is straight in these coordinates.");
+		const done = (await readAll(await f.service.ask(f.chatId, parseSideAskInput(request)))).at(-1)!;
+		assert.equal(done.thread?.anchor.stackNote, key);
+		assert.match(JSON.stringify(f.contexts[0]?.messages), /map note.*Twin paradox.*same events.*The learner highlighted.*Two worldlines/);
+		assert.equal((await f.service.ask(f.chatId, parseSideAskInput({ ...request, stackNote: "unknown" }))).status, 409);
+		f.answer("That makes the comoving velocity zero.");
+		await readAll(await f.service.ask(f.chatId, parseSideAskInput({ threadId: done.thread!.id, text: "What does that imply?" })));
+		assert.equal(f.service.list(f.chatId)?.threads[0]?.messages.length, 4);
+		f.service.discard(f.chatId, done.thread!.id);
+		assert.equal(f.service.watch(f.chatId, done.thread!.id).status, 404);
+		assert.equal(chatStore.getChat(f.chatId)?.sideChats, undefined);
+	});
+
+	it("grounds a reader question in the saved source and keeps its follow-ups with that paragraph", async () => {
+		const { service, chatId, answer, contexts } = setup({ withMaterial: true });
+		const request = {
+			material: { sourceId: "material_file", page: 12, block: 3, context: "A covariant derivative is defined here." },
+			text: "What does this term mean?", quotes: ["covariant derivative"], requestId: "reader_ask",
+		};
+		assert.throws(() => parseSideAskInput({ ...request, quotes: [] }), SideChatInputError);
+		assert.equal((await service.ask(chatId, parseSideAskInput({
+			...request, material: { ...request.material, sourceId: "other_file" },
+		}))).status, 404);
+		answer("It compares fields at nearby points.");
+		const thread = (await readAll(await service.ask(chatId, parseSideAskInput(request)))).at(-1)!.thread!;
+		assert.deepEqual(thread.anchor.material, { sourceId: "material_file", page: 12, block: 3 });
+		assert.equal(thread.messages[1]?.text, "It compares fields at nearby points.");
+		assert.deepEqual(thread.messages[0]?.quotes, request.quotes);
+		const first = JSON.stringify(contexts[0]?.messages);
+		assert.match(first, /original material/);
+		assert.match(first, /Relativity notes · PDF page 12/);
+		assert.match(first, /A covariant derivative is defined here/);
+		assert.match(first, /The learner highlighted/);
+		assert.doesNotMatch(first, /SECRET-EXPLANATION/);
+		answer("It accounts for the coordinate basis changing.");
+		await readAll(await service.ask(chatId, parseSideAskInput({ threadId: thread.id, text: "How?" })));
+		assert.equal(service.list(chatId)!.threads.length, 1);
+		assert.equal(service.list(chatId)!.threads[0]!.messages.length, 4);
+	});
+
+	it("uses the typed question and selected passage to save a verified YouTube moment in Ask", async t => {
+		const { safeFetchOverride } = await import("../src/agent/tools/safe-fetch.ts");
+		const videoId = "M7lc1UVf-VE";
+		const requests: string[] = [];
+		safeFetchOverride.current = async (url) => {
+			requests.push(url);
+			if (url === "https://lectures.example/derivatives") return new Response(`<p>Approaching the tangent <a href="https://youtu.be/${videoId}?t=2m3s">Watch the limit explanation</a></p>`);
+			assert.equal(new URL(url).hostname, "www.youtube.com");
+			assert.equal(new URL(url).pathname, "/oembed");
+			return Response.json({ title: "Derivatives and tangent lines", type: "video" });
+		};
+		t.after(() => { safeFetchOverride.current = undefined; });
+		const f = setup({ searchProvider: () => ({ id: "tavily", async search(query) {
+			assert.match(query, /tangent/);
+			return [
+				{ title: "Overview of calculus", url: `https://www.youtube.com/watch?v=${videoId}`, snippet: "Includes limits and derivatives." },
+				{ title: "Tangent line lecture", url: "https://lectures.example/derivatives", snippet: "A chapter break explains the tangent limit." },
+			];
+		} }) });
+		f.answer(assistant([call("find", "search_video_sources", { query: "tangent limit with secant lines" })], "toolUse") as AssistantMessage);
+		f.answer(assistant([call("invented", "choose_video_moment", { moment: 99 })], "toolUse") as AssistantMessage);
+		f.answer(assistant([call("inspect", "inspect_video_source", { source: 2 })], "toolUse") as AssistantMessage);
+		f.answer(assistant([call("choose", "choose_video_moment", { moment: 1 })], "toolUse") as AssistantMessage);
+		const before = chatStore.getChat(f.chatId)!.messages;
+		const input = parseSideAskInput({ anchor: f.anchor, text: "Why do the secants approach the tangent?", quotes: ["The limit of slopes"], mode: "youtube", requestId: "youtube_ask" });
+		const lines = await readAll(await f.service.ask(f.chatId, input));
+		const answer = lines.at(-1)?.thread?.messages.at(-1);
+		assert.equal(lines[0]?.thread?.messages[0]?.mode, "youtube");
+		assert.equal(lines.at(-1)?.type, "done");
+		assert.deepEqual(answer?.youtubeClip, { videoId, startSeconds: 123, segment: "Approaching the tangent Watch the limit explanation", title: "Derivatives and tangent lines" });
+		assert.equal(requests.length, 2, "an unsupported moment never reaches the embed check");
+		assert.match(JSON.stringify(f.contexts[0]?.messages), /Why do the secants approach the tangent/);
+		assert.match(JSON.stringify(f.contexts[0]?.messages), /The limit of slopes/);
+		assert.doesNotMatch(JSON.stringify(f.contexts[0]?.messages), /SECRET-EXPLANATION/);
+		assert.deepEqual(chatStore.getChat(f.chatId)!.messages, before);
+		assert.deepEqual(f.service.list(f.chatId)?.threads[0]?.messages.at(-1)?.youtubeClip, answer?.youtubeClip);
+		assert.deepEqual((await readAll(await f.service.ask(f.chatId, input))).at(-1)?.thread?.messages, lines.at(-1)?.thread?.messages);
+	});
+
+	it("reports when search finds no matching timestamp and when search is unconfigured", async () => {
+		const missing = setup();
+		assert.equal((await missing.service.ask(missing.chatId, { anchor: missing.anchor, mode: "youtube", text: "Why?", quotes: [] })).status, 503);
+		const f = setup({ searchProvider: () => ({ id: "tavily", async search() {
+			return [{ title: "A general overview", url: "https://youtu.be/M7lc1UVf-VE", snippet: "Duration 12:40" }];
+		} }) });
+		f.answer(assistant([call("find", "search_video_sources", { query: "general overview" })], "toolUse") as AssistantMessage);
+		f.answer("No published timestamp.");
+		const lines = await readAll(await f.service.ask(f.chatId, { anchor: f.anchor, mode: "youtube", text: "Why?", quotes: [] }));
+		assert.match(lines.at(-1)?.thread?.messages.at(-1)?.text ?? "", /No YouTube explanation with a verified timestamp/);
+		assert.equal(lines.at(-1)?.thread?.messages.at(-1)?.youtubeClip, undefined);
+	});
+
+	it("answers a first question in memory and records only usage", async () => {
 		const { service, chatId, anchor, answer, contexts } = setup();
 		const events: string[] = [];
 		const off = subscribe((e) => {
@@ -412,7 +530,8 @@ describe("side chat service", () => {
 
 		const record = chatStore.getChat(chatId)!;
 		assert.deepEqual(record.messages, before, "the teaching record never changes");
-		const thread = record.sideChats![0]!;
+		assert.equal(record.sideChats, undefined);
+		const thread = service.list(chatId)!.threads[0]!;
 		assert.equal(thread.open, true);
 		assert.equal(thread.anchor.messageId, anchor.messageId);
 		assert.equal(thread.anchor.blockIndex, 0);
@@ -444,7 +563,7 @@ describe("side chat service", () => {
 		assert.equal(second.id, first.id, "same segment, same conversation");
 		answer("three");
 		await readAll(await service.ask(chatId, { threadId: first.id, text: "q3", quotes: [] }));
-		const threads = chatStore.getChat(chatId)!.sideChats!;
+		const threads = service.list(chatId)!.threads;
 		assert.deepEqual(threads.map((t) => t.id), [first.id]);
 		assert.deepEqual(threads[0]!.messages.map((m) => m.text), ["q1", "one", "q2", "two", "q3", "three"]);
 		assert.deepEqual(contexts.at(-1)!.messages.map((m) => m.role), ["system", "user", "assistant", "user", "assistant", "user"]);
@@ -468,7 +587,7 @@ describe("side chat service", () => {
 		const gate = new Promise<void>((r) => (release = r));
 		faux.appendResponses([async () => (await gate, fauxAssistantMessage("held"))]);
 		const res = await service.ask(chatId, { anchor, text: "q", quotes: [] });
-		const threadId = chatStore.getChat(chatId)!.sideChats![0]!.id;
+		const threadId = service.list(chatId)!.threads[0]!.id;
 		assert.equal(service.list(chatId)!.answering[threadId], "");
 		assert.equal((await service.ask(chatId, { threadId, text: "again", quotes: [] })).status, 409);
 		release();
@@ -481,14 +600,14 @@ describe("side chat service", () => {
 		const { service, chatId, anchor, faux } = setup({ tokensPerSecond: 40 });
 		faux.appendResponses([fauxAssistantMessage("word ".repeat(400))]);
 		const res = await service.ask(chatId, { anchor, text: "long?", quotes: [] });
-		const threadId = chatStore.getChat(chatId)!.sideChats![0]!.id;
+		const threadId = service.list(chatId)!.threads[0]!.id;
 		const reader = res.body!.getReader();
 		const decoder = new TextDecoder();
 		let seen = "";
 		while (!seen.includes('word')) seen += decoder.decode((await reader.read()).value);
 		assert.equal(service.stop(chatId, threadId), true);
 		await service.settled(chatId, threadId);
-		const last = chatStore.getChat(chatId)!.sideChats![0]!.messages.at(-1)!;
+		const last = service.list(chatId)!.threads[0]!.messages.at(-1)!;
 		assert.equal(last.role, "assistant");
 		assert.equal(last.stopped, true);
 		assert.ok(last.text.length > 0 && last.text.length < "word ".repeat(400).length);
@@ -496,58 +615,52 @@ describe("side chat service", () => {
 		await reader.cancel();
 	});
 
-	it("saves a failed answer and retry re-answers the same question", async () => {
+	it("keeps a failed answer in the open panel and retries the same question", async () => {
 		const { service, chatId, anchor, answer } = setup();
 		answer(fauxAssistantMessage("", { stopReason: "error", errorMessage: "upstream 500" }));
 		await readAll(await service.ask(chatId, { anchor, text: "q", quotes: [] }));
-		let thread = chatStore.getChat(chatId)!.sideChats![0]!;
+		let thread = service.list(chatId)!.threads[0]!;
 		assert.equal(thread.messages.at(-1)!.error, "upstream 500");
 
 		answer("recovered");
 		await readAll(await service.ask(chatId, { threadId: thread.id, text: "", quotes: [], retry: true }));
-		thread = chatStore.getChat(chatId)!.sideChats![0]!;
+		thread = service.list(chatId)!.threads[0]!;
 		assert.deepEqual(thread.messages.map((m) => [m.role, m.text, m.error]), [["user", "q", undefined], ["assistant", "", "upstream 500"], ["assistant", "recovered", undefined]]);
 		assert.equal((await service.ask(chatId, { threadId: thread.id, text: "", quotes: [], retry: true })).status, 409, "nothing to retry");
 	});
 
-	it("closing keeps messages and generation; deleting the whole session never resurrects it", async () => {
+	it("discards the whole thread and aborts an answer still running on close", async () => {
 		const { service, chatId, anchor, answer, faux } = setup();
+		const conversationId = "side_0123456789abcdef0123456789abcdef";
 		answer("a");
-		const thread = (await readAll(await service.ask(chatId, { anchor, text: "q", quotes: [] }))).at(-1)!.thread!;
-		const closed = service.setOpen(chatId, thread.id, false);
-		assert.equal(typeof closed === "object" && closed.open, false);
-		assert.equal(chatStore.getChat(chatId)!.sideChats![0]!.open, false);
-		assert.equal(service.setOpen(chatId, "side_nope", true), "unknown-thread");
-
-		// A follow-up reopens the window.
-		answer("b");
-		await readAll(await service.ask(chatId, { threadId: thread.id, text: "q2", quotes: [] }));
-		assert.equal(chatStore.getChat(chatId)!.sideChats![0]!.open, true);
-
+		const request = parseSideAskInput({ anchor, conversationId, text: "q" });
+		const thread = (await readAll(await service.ask(chatId, request))).at(-1)!.thread!;
+		assert.equal(thread.id, conversationId);
 		let release!: () => void;
-		const gate = new Promise<void>((r) => (release = r));
+		const gate = new Promise<void>((resolve) => { release = resolve; });
 		faux.appendResponses([async () => (await gate, fauxAssistantMessage("late"))]);
-		const res = await service.ask(chatId, { threadId: thread.id, text: "q3", quotes: [] });
-		service.setOpen(chatId, thread.id, false);
+		const response = await service.ask(chatId, { threadId: thread.id, text: "follow-up", quotes: [] });
+		const settling = service.settled(chatId, thread.id);
+		service.discard(chatId, thread.id);
+		assert.deepEqual(service.list(chatId)!.threads, []);
+		assert.equal(service.watch(chatId, thread.id).status, 404);
+		assert.equal((await service.ask(chatId, request)).status, 410, "a delayed first request cannot reopen a closed panel");
 		release();
-		await readAll(res);
-		await service.settled(chatId, thread.id);
-		assert.equal(chatStore.getChat(chatId)!.sideChats![0]!.messages.at(-1)!.text, "late");
-		assert.equal(chatStore.getChat(chatId)!.sideChats![0]!.open, false);
+		await settling;
+		assert.equal((await readAll(response)).at(-1)!.type, "error");
+		assert.equal(chatStore.getChat(chatId)!.sideChats, undefined);
+		answer("fresh");
+		const reopened = await readAll(await service.ask(chatId, { ...request, conversationId: "side_fedcba9876543210fedcba9876543210" }));
+		assert.deepEqual(reopened.at(-1)!.thread!.messages.map(message => message.text), ["q", "fresh"]);
+	});
 
-		// Session deleted while answering: the settle has nowhere to land.
-		answer("x");
-		const other = setup();
-		let release2!: () => void;
-		const gate2 = new Promise<void>((r) => (release2 = r));
-		other.faux.appendResponses([async () => (await gate2, fauxAssistantMessage("orphan"))]);
-		const res2 = await other.service.ask(other.chatId, { anchor: other.anchor, text: "q", quotes: [] });
-		chatStore.deleteChat(other.chatId);
-		other.service.stopAll(other.chatId);
-		release2();
-		const lines = await readAll(res2);
-		assert.equal(lines.at(-1)!.type, "error");
-		assert.equal(chatStore.getChat(other.chatId), null);
+	it("discards a panel closed while its first request is still preparing", async () => {
+		const f = setup();
+		const conversationId = "side_0123456789abcdef0123456789abcdef";
+		const pending = f.service.ask(f.chatId, { anchor: f.anchor, text: "q", quotes: [], conversationId });
+		f.service.discard(f.chatId, conversationId);
+		assert.equal((await pending).status, 410);
+		assert.deepEqual(f.service.list(f.chatId)!.threads, []);
 	});
 });
 

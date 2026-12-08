@@ -43,7 +43,7 @@ after(() => {
 });
 
 const { readTool } = await import("../src/agent/tools/read.ts");
-const { createTeacherAgent, createProberAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { createTeacherAgent, createProberAgent } = await import("../src/agent/teacher-agent.ts");
 const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
 const { runVisualMaker } = await import("../src/agent/subagents/visual-maker.ts");
 
@@ -192,7 +192,6 @@ test("teacher read binds independent active-model resize limits without mutating
 
 for (const [role, resize, expected] of [
 	["prober", { maxWidth: 96, maxHeight: 64 }, { width: 96, height: 48 }],
-	["practice", { maxWidth: 80, maxHeight: 30 }, { width: 60, height: 30 }],
 ] as const) {
 	test(`${role}'s actual registry retains argument healing and text reads while binding image limits`, async () => {
 		const bytes = png(640, 320);
@@ -212,13 +211,11 @@ for (const [role, resize, expected] of [
 		const chatStore = { getChat: () => null };
 		// Only context ports are mocked; no app/store imports or explicit
 		// tool overrides. Job/handoff operations must never execute here.
-		const agent = role === "prober"
-			? createProberAgent({
+		const agent = createProberAgent({
 				chatId: "offline-read-prober", chatStore,
 				jobStore: new Proxy({}, { get: forbidden }),
 				spawn: forbidden, deliver: forbidden,
-			} as never, { engine })
-			: createPracticeAgent({ chatId: "offline-read-practice", chatStore }, { engine });
+			} as never, { engine });
 		const names = agent.state.tools.map((tool) => tool.name);
 		assert.ok(names.includes(role === "prober" ? "probe_done" : "problem"), "real role registry was assembled");
 		const boundRead = agent.state.tools.find((tool) => tool.name === "read");

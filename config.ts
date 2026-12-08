@@ -60,6 +60,8 @@ export type ModelRole =
 	| "pdfReader"
 	| "extractor"
 	| "auditor"
+	| "stackBuilder"
+	| "stackSection"
 	| "sideQuestion";
 
 /**

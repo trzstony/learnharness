@@ -36,9 +36,8 @@ after(() => {
 });
 
 const { sendToUserTool } = await import("../src/agent/tools/send-to-user.ts");
-const { practiceTools } = await import("../src/agent/tools/practice.ts");
 const { NARRATION_BLOCK_REASON, NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE } = await import("../src/agent/narration-guard.ts");
-const { bareQuestionTools, createProberAgent, createTeacherAgent, createPracticeAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
+const { bareQuestionTools, createProberAgent, createTeacherAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
 const { SEND_TO_USER_TOOL, activeProblemOf, asAgentMessages, danglingQuestionOf, newUserMessage, sendToUserText, toLlmMessages, userFacingTextOf } = await import("../src/core/native-messages.ts");
 const { coverageOf, messageFingerprint, messageViewLines, teacherProseBlocks } = await import("../src/core/coverage.ts");
 const { projectView } = await import("../src/core/view.ts");
@@ -62,7 +61,6 @@ const chatId = chatStore.createChat("Synthetic output gate").id;
 const factories = {
 	prober: (opts: AgentBuildOptions) => createProberAgent({ chatId, chatStore, jobStore, deliver: () => {}, spawn: () => {} }, opts),
 	teacher: (opts: AgentBuildOptions) => createTeacherAgent({ chatId, chatStore, jobStore, spawn: () => {} }, opts),
-	practice: (opts: AgentBuildOptions) => createPracticeAgent({ chatId, chatStore }, opts),
 };
 
 function outputCall(message: string | number | null = "An explanation.", id = "send-1") {
@@ -98,11 +96,11 @@ describe("send_to_user model gate", () => {
 		["openai", "gpt-4o-mini", false],
 		["anthropic", "opaque-alias", false],
 	] as const) {
-		it(`${provider}/${id}: ${enabled ? "includes" : "omits"} teaching output, never adds it to practice`, () => {
+		it(`${provider}/${id}: ${enabled ? "includes" : "omits"} teaching output`, () => {
 			const { engine } = scripted(provider, id);
 			for (const [kind, factory] of Object.entries(factories)) {
 				const agent = factory({ engine });
-				const offered = enabled && kind !== "practice";
+				const offered = enabled;
 				const guarded = offered && kind === "teacher";
 				const output = agent.state.tools.find((tool) => tool.name === SEND_TO_USER_TOOL);
 				assert.equal(Boolean(output), offered, kind);
@@ -116,14 +114,6 @@ describe("send_to_user model gate", () => {
 		});
 	}
 
-	it("explicitly injected teacher/practice test registries remain unchanged", () => {
-		const { engine } = scripted("anthropic", "claude-opus-5-5");
-		for (const factory of [factories.teacher, factories.practice]) {
-			const agent = factory({ engine, tools: {} });
-			assert.deepEqual(agent.state.tools, []);
-			assert.ok(!agent.state.systemPrompt.includes(SEND_TO_USER_DELIVERY_RULE));
-		}
-	});
 
 	it("background agents do not acquire a learner-output tool", async () => {
 		let calls = 0;
@@ -180,7 +170,7 @@ describe("send_to_user transcript projection", () => {
 	});
 
 	it("streams available arguments as replacing prose, never as a live tool card", () => {
-		const live = { inFlight: true, streamingIds: new Set(["a1"]), executions: new Map() };
+		const live = { inFlight: true, streamingIds: new Set(["a1"]), activeMessageId: "a1", executions: new Map() };
 		for (const text of ["A", "A growing", "A growing explanation."]) {
 			const view = projectView([assistant([outputCall(text)])], live);
 			assert.deepEqual(prose(view), [text]);
@@ -252,29 +242,7 @@ describe("send_to_user interrupted generations", () => {
 	}
 });
 
-// Legacy/caller-owned practice batches keep their existing stop semantics,
-// even though new production practice agents no longer offer the output tool.
-function legacyPracticeAgent(engine: PiEngine) {
-	return createPracticeAgent({ chatId, chatStore }, {
-		engine,
-		tools: { ...practiceTools({ chatId, chatStore }), [SEND_TO_USER_TOOL]: sendToUserTool },
-	});
-}
-
 describe("send_to_user native flow (offline)", () => {
-	it("practice uses one ordinary final response without offering an output channel", async () => {
-		const lesson = "A synthetic practice explanation.";
-		const { engine, faux } = scripted("anthropic", "claude-sonnet-5-5", [(context) => {
-			assert.ok(!context.messages.some((m) => m.role === "system" && m.toolsAdded?.some((t) => t.name === SEND_TO_USER_TOOL)));
-			return fauxAssistantMessage(lesson);
-		}]);
-		const agent = createPracticeAgent({ chatId, chatStore }, { engine });
-		await agent.prompt("Explain this synthetic practice attempt.");
-		assert.equal(faux.state.callCount, 1);
-		const messages = agent.state.messages.map((m, i) => ({ ...m, id: `practice-${i}` })) as LhMessage[];
-		assert.deepEqual(prose(projectView(messages)), [lesson]);
-		assert.ok(!agent.state.messages.some((m) => m.role === "toolResult"));
-	});
 	it("output alone continues the loop, so the model receives its native acknowledgement", async () => {
 		const { engine, faux } = scripted("anthropic", "claude-opus-5-5", [
 			fauxAssistantMessage([outputCall("Read this first.")], { stopReason: "toolUse" }),
@@ -286,68 +254,6 @@ describe("send_to_user native flow (offline)", () => {
 		const agent = createTeacherAgent(undefined, { engine });
 		await agent.prompt("Synthetic request.");
 		assert.equal(faux.state.callCount, 2);
-	});
-
-	for (const outputFirst of [true, false]) {
-		it(`output + practice problem stops after the pose (${outputFirst ? "output first" : "problem first"})`, async () => {
-			const output = outputCall("Try this practice problem.");
-			const problem = fauxToolCall("problem", {
-				statement: "What is two plus two?", mode: "recall", modelSolution: "Four.",
-			}, { id: "problem-1" });
-			const { engine, faux } = scripted("anthropic", "claude-opus-5-5", [
-				fauxAssistantMessage(outputFirst ? [output, problem] : [problem, output], { stopReason: "toolUse" }),
-				fauxAssistantMessage("Premature continuation must not run."),
-			]);
-			const agent = legacyPracticeAgent(engine);
-			await agent.prompt("Pose a synthetic problem.");
-			assert.equal(faux.state.callCount, 1, "wait for the learner after a successful mixed-batch pose");
-			const results = agent.state.messages.filter((m) => m.role === "toolResult");
-			assert.equal(results.length, 2);
-			assert.ok(results.every((m) => !m.isError));
-		});
-	}
-
-	for (const stopReason of ["error", "aborted"] as const) {
-		it(`${stopReason} mixed output/problem generation never executes or activates the pose`, async () => {
-			const { engine, faux } = scripted("anthropic", "claude-opus-5-5", [
-				fauxAssistantMessage([
-					outputCall("Undelivered introduction."),
-					fauxToolCall("problem", {
-						statement: "What is two plus two?", mode: "recall", modelSolution: "Four.",
-					}, { id: "unfinished-problem" }),
-				], { stopReason }),
-			]);
-			const agent = legacyPracticeAgent(engine);
-			await agent.prompt("Pose a synthetic problem.");
-			assert.equal(faux.state.callCount, 1);
-			assert.ok(!agent.state.messages.some((m) => m.role === "toolResult"));
-			const messages = agent.state.messages.map((m, i) => ({ ...m, id: `interrupted-${i}` })) as LhMessage[];
-			assert.equal(activeProblemOf(messages), null);
-			assert.deepEqual(prose(projectView(messages)), []);
-		});
-	}
-
-	it("a rejected mixed-batch practice pose retries, then stops after the successful pose", async () => {
-		const { engine, faux } = scripted("anthropic", "claude-opus-5-5", [
-			fauxAssistantMessage([
-				outputCall("Try this practice problem."),
-				fauxToolCall("problem", { statement: "Incomplete problem.", mode: "recall" }, { id: "bad-problem" }),
-			], { stopReason: "toolUse" }),
-			fauxAssistantMessage([
-				outputCall("Here is the corrected problem.", "send-2"),
-				fauxToolCall("problem", {
-					statement: "What is two plus two?", mode: "recall", modelSolution: "Four.",
-				}, { id: "good-problem" }),
-			], { stopReason: "toolUse" }),
-			fauxAssistantMessage("Premature continuation must not run."),
-		]);
-		const agent = legacyPracticeAgent(engine);
-		await agent.prompt("Pose a synthetic problem.");
-		assert.equal(faux.state.callCount, 2, "failed authoring retries; successful pose waits for the learner");
-		const results = agent.state.messages.filter((m) => m.role === "toolResult" && m.toolName === "problem");
-		assert.equal(results.length, 2);
-		assert.ok(results[0]?.role === "toolResult" && results[0].isError);
-		assert.ok(results[1]?.role === "toolResult" && !results[1].isError);
 	});
 
 	it("output + question streams, persists natively, replays, and reloads as prose before the question", async () => {

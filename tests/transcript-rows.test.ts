@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSubagentSteer, newestLearnerTurnFrom } from "../components/transcript-rows.ts";
+import { isSubagentSteer, newestLearnerTurnFrom, withReadyArtifacts } from "../components/transcript-rows.ts";
+import { buildSubagentSteer, type JobRecord } from "../src/core/contracts/jobs.ts";
 import { newGraphContextMessage, newUserMessage, type LhMarkerMessage } from "../src/core/native-messages.ts";
+import { teachSlides } from "../src/core/teach-slides.ts";
 import { projectView, type LhViewMessage } from "../src/core/view.ts";
 
 const learner = newUserMessage("Explain this step.");
@@ -36,4 +38,35 @@ test("learner text and image-only rows start turns; projected data-only rows do 
 	assert.equal(newestLearnerTurnFrom(rows.slice(0, 1)), 0);
 	assert.equal(newestLearnerTurnFrom(rows), 1);
 	assert.equal(newestLearnerTurnFrom([answer, ...projectView([context])]), -1);
+});
+
+for (const [kind, result, failedResult] of [
+	["visual", { svg: '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' }, { svg: "" }],
+	["demo", { title: "Information theory: the course map", html: "<button>Explore</button>", tested: true }, { title: "Course map", html: "", tested: true }],
+] as const) test(`a finished ${kind} joins its slide during a prediction and keeps its card ID at delivery`, () => {
+	const job: JobRecord = {
+		id: `job_${kind}`, kind, chatId: "chat_1", toolCallId: "draw", status: "done",
+		result, activity: "finished", createdAt: "", updatedAt: "", delivery: { kind: "result", status: "pending" },
+	};
+	const dispatch = { type: `tool-${kind}`, toolCallId: "draw", state: "output-available" };
+	const presentation = { type: "tool-present_node", state: "output-available" };
+	const prediction = { type: "tool-quiz", toolCallId: "predict", state: "input-available", input: { type: "predict" } };
+	const original: LhViewMessage[] = [
+		{ id: "step", role: "assistant", parts: [presentation, dispatch, prediction] },
+	];
+	assert.equal(withReadyArtifacts(original, [{ ...job, status: "running" }, { ...job, result: failedResult }]), original);
+	assert.equal(withReadyArtifacts(original, [{ ...job, toolCallId: "other-call" }]), original);
+	const displayed = withReadyArtifacts(original, [job]);
+	assert.equal(displayed[0], original[0]);
+	assert.deepEqual(displayed[0]!.parts.at(-1), prediction);
+	const artifact = displayed[1]!;
+	assert.ok(isSubagentSteer(artifact));
+	assert.equal(artifact.id, `steer_${job.id}`);
+	assert.deepEqual(artifact.parts.find(part => part.type === "data-subagent-artifact")?.data, { kind, result, ui: undefined });
+	assert.deepEqual(teachSlides(displayed, true).messages, [0, 0]);
+	const movedOn: LhViewMessage[] = [...original, { id: "next", role: "assistant", parts: [presentation] }];
+	assert.deepEqual(teachSlides(withReadyArtifacts(movedOn, [job]), true).messages, [0, 1, 0]);
+	const delivered = [...original, ...projectView([buildSubagentSteer(job, result)])];
+	assert.equal(withReadyArtifacts(delivered, [job]), delivered);
+	assert.equal(delivered[1]?.id, artifact.id);
 });

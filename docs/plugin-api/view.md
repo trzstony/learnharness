@@ -78,7 +78,6 @@ export interface LhViewPart extends Record<string, unknown> {
     pluginQuestion?: Exclude<PluginQuestionAnnotationRead, {
         status: "absent";
     }>;
-    pluginProblem?: PluginProblemSnapshot;
     input?: unknown;
     output?: unknown;
     rawInput?: unknown;
@@ -88,7 +87,7 @@ export interface LhViewPart extends Record<string, unknown> {
 }
 ```
 
-**Related types:** [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread).
+**Related types:** [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -100,7 +99,6 @@ export interface LhViewPart extends Record<string, unknown> {
 - [sourceMessageId](#lhviewpart-sourcemessageid)
 - [sourceContentIndex](#lhviewpart-sourcecontentindex)
 - [pluginQuestion](#lhviewpart-pluginquestion)
-- [pluginProblem](#lhviewpart-pluginproblem)
 - [input](#lhviewpart-input)
 - [output](#lhviewpart-output)
 - [rawInput](#lhviewpart-rawinput)
@@ -160,12 +158,6 @@ Must be selected before any generic tool renderer; never a raw trace.
 pluginQuestion?: Exclude<PluginQuestionAnnotationRead, {
     status: "absent";
 }>;
-```
-
-### LhViewPart pluginProblem
-
-```ts
-pluginProblem?: PluginProblemSnapshot;
 ```
 
 ### LhViewPart input

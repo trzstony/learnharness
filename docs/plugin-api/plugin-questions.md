@@ -433,7 +433,7 @@ export interface PluginQuestionCancellation {
     kind: "plugin-question-cancelled";
     questionId?: string;
     occurrence: PluginQuestionOccurrence;
-    reason: "dismissed" | "incompatible" | "unreadable-protocol";
+    reason: "dismissed" | "incompatible" | "unreadable-protocol" | "probe-removed";
 }
 ```
 
@@ -469,7 +469,7 @@ occurrence: PluginQuestionOccurrence;
 ### PluginQuestionCancellation reason
 
 ```ts
-reason: "dismissed" | "incompatible" | "unreadable-protocol";
+reason: "dismissed" | "incompatible" | "unreadable-protocol" | "probe-removed";
 ```
 
 ## PluginQuestionEditorHandle

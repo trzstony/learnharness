@@ -81,6 +81,12 @@ describe("parseAgentSettingsBody: tool keys validate at write time", () => {
 		assert.deepEqual(r.ok && r.settings.tools, { research: false, pdf: false });
 	});
 
+	it("retired animation toggles do not block saving existing settings", () => {
+		const r = parse({ animate: true, demo: false });
+		assert.equal(r.ok, true);
+		assert.deepEqual(r.ok && r.settings.tools, { demo: false });
+	});
+
 	it("the quizzing-mechanics key (explain) is writable (owner 2026-09-27)", () => {
 		const r = parse({ explain: true });
 		assert.equal(r.ok, true);

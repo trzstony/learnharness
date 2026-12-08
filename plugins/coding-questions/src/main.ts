@@ -1,6 +1,6 @@
-import type { PluginFrontendContext, PluginProblemRenderer, PluginQuestionRenderer } from "learnharness-plugin-api";
-import { QUESTION_TYPE_ID, PROBLEM_TYPE_ID, type CodingPayload, type CodingQuestionPayload } from "./contract.ts";
-import { mountAnswered, mountAnswerEditor, mountSubmissionEditor } from "./editor.ts";
+import type { PluginFrontendContext, PluginQuestionRenderer } from "learnharness-plugin-api";
+import { QUESTION_TYPE_ID, type CodingQuestionPayload } from "./contract.ts";
+import { mountAnswered, mountAnswerEditor } from "./editor.ts";
 import { mountTestResult } from "./result-view.ts";
 import { mountModelSolution } from "./solution-view.ts";
 import { mountSavedQuestion } from "./question-view.ts";
@@ -42,23 +42,5 @@ export function activate(ctx: PluginFrontendContext): () => void {
       } catch (error) { dispose(); throw error; }
     },
   } satisfies PluginQuestionRenderer<CodingQuestionPayload, string>);
-  const unregisterProblem = ctx.registerProblemRenderer({
-    id: PROBLEM_TYPE_ID,
-    supportedContractVersions: [1],
-    mountSubmissionEditor,
-    mountSubmitted(container, props) {
-      if (props.signal.aborted) return;
-      let codeCleanup: (() => void) | undefined;
-      let resultCleanup: (() => void) | undefined;
-      const dispose = () => { try { codeCleanup?.(); } finally { resultCleanup?.(); } };
-      try {
-        codeCleanup = mountAnswered(container, { input: props.input, answer: props.submission, signal: props.signal });
-        if (props.processing !== undefined) {
-          resultCleanup = mountRecordedTests(props.footerContainer ?? container, ctx, props.processing, props.signal, props.headerContainer);
-        }
-        return dispose;
-      } catch (error) { dispose(); throw error; }
-    },
-  } satisfies PluginProblemRenderer<CodingPayload, string>);
-  return () => { try { unregisterProblem(); } finally { unregisterQuestion(); } };
+  return unregisterQuestion;
 }

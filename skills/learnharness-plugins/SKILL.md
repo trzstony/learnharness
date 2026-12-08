@@ -1,6 +1,6 @@
 ---
 name: learnharness-plugins
-description: Build, inspect, or debug trusted-local LearnHarness plugins using the public API. Covers views/actions/settings, host UI, teaching questions, practice problems, whole-session context, submission interception/images, page-body surfaces, renderers, document conversion, learning-data readers, model calls, managed agents, workers and plugin lifecycle.
+description: Build, inspect, or debug trusted-local LearnHarness plugins using the public API. Covers views/actions/settings, host UI, teaching questions, whole-session context, submission interception/images, page-body surfaces, renderers, document conversion, learning-data readers, model calls, managed agents, workers and plugin lifecycle.
 ---
 
 # LearnHarness plugin authoring
@@ -16,14 +16,13 @@ to the task:
 | --- | --- |
 | Host boundaries and implementation map | [Architecture](../../docs/plugin-architecture.md) |
 | Teaching questions/editors/grading | [Question contract](../../docs/plugin-question-contract.md) |
-| Practice problems/editors/processing | [Problem contract](../../docs/plugin-problem-contract.md) |
 | Submission interception, images, surfaces | [Session extensions](../../docs/plugin-session-extension-contract.md) |
 | Read-only transcript/presentation/unsent drafts | [View context](../../docs/plugin-view-context.md) |
 | Controlled hierarchy presentation | [Tree contract](../../docs/plugin-tree-contract.md) |
 | Modal/menu/Escape/focus ownership | [Interaction contract](../../docs/dialog-overlay-contract.md) |
 
 In a checkout, public types are under `src/core/`: `plugins.ts`, `plugin-ui.ts`,
-`plugin-agents.ts`, `plugin-workers.ts`, `plugin-questions.ts`, `plugin-problems.ts`,
+`plugin-agents.ts`, `plugin-workers.ts`, `plugin-questions.ts`,
 `plugin-submissions.ts`, `plugin-view-context.ts`, `plugin-tree.ts`.
 These paths are repository-relative. Use **type-only** imports, never private runtime
 modules. Emit portable declarations with `node scripts/build-plugin-types.mjs`.
@@ -102,9 +101,7 @@ The included no-build examples can be copied directly; they do not need npm setu
   flags for learner-facing output; inspectable history is not sanitized visible prose.
 - Teaching questions use saved schemas/exact occurrence and validate → optional grade →
   save → continue. Grading returns finite JSON observations; the plugin owns display.
-  Practice problems use validate → optional process → save → continue; only the model's
-  existing `conclude` assesses/closes them. Never invent native envelopes or bypass
-  unavailable implementations. Custom editor values must publish ready before submission.
+  Use the host's native envelopes and availability checks. Custom editor values must publish ready before submission.
 - Interceptors are ordered and fail closed while retaining drafts. Keep `hasPendingInput`
   side-effect-free; call `refreshSubmissions()` on external state changes. Consume only
   captured material through acknowledged `onAccepted`, never model retry, dismissal or

@@ -109,16 +109,31 @@ function boot() {
 	let ready!: () => void, fail!: (error: Error) => void;
 	const readiness = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject; });
 	const windows: string[] = [], exits: number[] = [], logs: string[] = [], probes: { url: string; signal: AbortSignal }[] = [];
+	const ipcMain = Object.assign(new EventEmitter(), { handle() {} });
+	const workArea = { x: 0, width: 1600 };
+	let desktopWindow: FakeWindow | undefined;
 	const app = Object.assign(new EventEmitter(), {
 		setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false,
 		quit() {}, whenReady: async () => {}, exit: (code: number) => exits.push(code), isPackaged: false,
 	});
 	class FakeWindow extends EventEmitter {
-		webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, send() {}, getZoomFactor: () => 1 });
+		static fromWebContents(sender: unknown) { return desktopWindow?.webContents === sender ? desktopWindow : undefined; }
+		bounds = { x: 100, y: 40, width: 950, height: 800 };
+		zoomFactor = 1;
+		fullScreen = false;
+		maximized = false;
+		webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler() {}, send() {}, getZoomFactor: () => this.zoomFactor });
+		constructor() { super(); desktopWindow = this; }
+		getBounds() { return this.bounds; }
+		getContentBounds() { return { ...this.bounds, width: this.bounds.width - 20 }; }
+		setBounds(bounds: typeof this.bounds) { this.bounds = bounds; }
+		isFullScreen() { return this.fullScreen; }
+		isMaximized() { return this.maximized; }
 		loadURL(url: string) { windows.push(url); }
 	}
 	const electron = {
-		app, BrowserWindow: FakeWindow, nativeTheme: { themeSource: "system" }, ipcMain: Object.assign(new EventEmitter(), { handle() {} }),
+		app, BrowserWindow: FakeWindow, nativeTheme: { themeSource: "system" }, ipcMain,
+		screen: { getDisplayMatching: () => ({ workArea }) },
 		Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
@@ -134,7 +149,7 @@ function boot() {
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
 	const done = runInNewContext("main()", context) as Promise<void>;
-	return { app, windows, exits, logs, probes, ready, fail, done };
+	return { app, windows, exits, logs, probes, ready, fail, done, desktopWindow: () => desktopWindow!, ipcMain, workArea };
 }
 
 describe("real Electron main dev startup wiring", () => {
@@ -144,6 +159,30 @@ describe("real Electron main dev startup wiring", () => {
 		f.ready(); await f.done;
 		assert.deepEqual(f.windows, ["http://localhost:3000"]); assert.deepEqual(f.exits, []);
 		assert.equal(f.app.listenerCount("before-quit"), 1, "only the existing server cleanup listener should remain");
+	});
+
+	it("makes space for the sidebar at the current zoom, within the display", async () => {
+		const f = boot();
+		f.ready(); await f.done;
+		const win = f.desktopWindow();
+		const expand = () => f.ipcMain.emit("lh:expand-window", { sender: win.webContents });
+		expand();
+		assert.equal(win.bounds.width, 950);
+		win.zoomFactor = 1.25;
+		expand();
+		assert.equal(win.bounds.width, 1180, "928 CSS pixels at 125% plus the native frame");
+		win.zoomFactor = 2;
+		expand();
+		assert.equal(win.bounds.width, 1500, "the window stops at the work area's right edge");
+		f.workArea.width = 2400;
+		win.fullScreen = true;
+		expand();
+		assert.equal(win.bounds.width, 1500);
+		win.fullScreen = false;
+		win.maximized = true;
+		expand();
+		assert.equal(win.bounds.width, 1500);
+		assert.deepEqual([win.bounds.x, win.bounds.y, win.bounds.height], [100, 40, 800]);
 	});
 	it("logs and exits unsuccessfully on readiness failure instead of creating an empty window", async () => {
 		const f = boot(); await delay(0); assert.equal(f.probes.length, 1);

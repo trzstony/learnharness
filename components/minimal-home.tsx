@@ -15,8 +15,6 @@
  *
  * The CHAIN TABLE stays behind its button exactly as on the graph view:
  * the standard overlay, unchanged — this component owns only the button.
- * The practice pick flow mirrors GraphView's contract verbatim (home
- * lifts the pick set; the chip opens the overlay in select mode).
  */
 import { useCallback, useEffect, useState } from "react";
 import { ListTreeIcon } from "lucide-react";
@@ -33,17 +31,15 @@ export function KnowledgeSummary({
 	propositions,
 	chains,
 	teachSessions,
-	practiceSessions,
 	importedNotes,
 }: {
 	propositions: number;
 	chains: number;
 	teachSessions: number;
-	practiceSessions: number;
 	importedNotes: number;
 }) {
 	const empty =
-		propositions === 0 && chains === 0 && teachSessions === 0 && practiceSessions === 0 && importedNotes === 0;
+		propositions === 0 && chains === 0 && teachSessions === 0 && importedNotes === 0;
 	return (
 		<div data-testid="knowledge-summary" className="flex flex-col items-center text-center">
 			{/* Own-line law (owner, 2026-10-06): every count sits on its own
@@ -63,9 +59,6 @@ export function KnowledgeSummary({
 				<p className="font-ui text-sm text-muted-foreground">
 					{teachSessions} {teachSessions === 1 ? "teaching session" : "teaching sessions"}
 				</p>
-				<p className="font-ui text-sm text-muted-foreground">
-					{practiceSessions} {practiceSessions === 1 ? "practice session" : "practice sessions"}
-				</p>
 			</div>
 			<div className="h-4" aria-hidden="true" />
 			<p className="font-ui text-sm text-muted-foreground">
@@ -81,19 +74,7 @@ export function KnowledgeSummary({
 	);
 }
 
-export function MinimalHome({
-	chainSelectOpen = false,
-	practiceSelection,
-	onPracticeSelectionChange,
-	onChainSelectClose,
-}: {
-	/** The lifted pick set drives the overlay's select mode (Done instead
-	 * of the delete fence); the chip in home's composer reflects it. */
-	chainSelectOpen?: boolean;
-	practiceSelection?: ReadonlySet<string>;
-	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
-	onChainSelectClose?: () => void;
-}) {
+export function MinimalHome() {
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
 	const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -119,18 +100,11 @@ export function MinimalHome({
 		return () => window.removeEventListener("lh:graph-revision", readState);
 	}, [readState]);
 
-	// The practice chip opens the table in select mode (GraphView's law):
-	// the pick intent raises the overlay; Done/close reports back down.
-	useEffect(() => {
-		if (chainSelectOpen) setChainsOpen(true);
-	}, [chainSelectOpen]);
-
 	// Refetch even after incomplete imports: earlier writes and spend remain.
 	const notesImport = useNotesImport({ onFinish: readState });
 	const { importing, onImportFiles } = notesImport;
 
 	const teachSessions = chats.filter((c) => c.kind === "teach").length;
-	const practiceSessions = chats.filter((c) => c.kind === "practice").length;
 
 	return (
 		<div className="relative h-full">
@@ -140,7 +114,6 @@ export function MinimalHome({
 					propositions={snapshot?.propositions.length ?? 0}
 					chains={snapshot?.chains.length ?? 0}
 					teachSessions={teachSessions}
-					practiceSessions={practiceSessions}
 					importedNotes={Object.keys(snapshot?.fileSources ?? {}).length}
 				/>
 			</div>
@@ -187,23 +160,7 @@ export function MinimalHome({
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}
 				fileSources={snapshot?.fileSources ?? {}}
-				onClose={() => {
-					setChainsOpen(false);
-					onChainSelectClose?.();
-				}}
-				selectMode={chainSelectOpen}
-				controlledSelection={practiceSelection}
-				onSelectionChange={(ids) => {
-					// Resolve ids → nodes against the live snapshot; the
-					// caller holds the pick set (count + seed).
-					const props = snapshot?.propositions ?? [];
-					const picked: { id: string; name: string; statement: string }[] = [];
-					for (const id of ids) {
-						const n = props.find((node) => node.id === id);
-						if (n) picked.push({ id: n.id, name: n.name, statement: n.statement });
-					}
-					onPracticeSelectionChange?.(picked);
-				}}
+				onClose={() => setChainsOpen(false)}
 			/>
 		</div>
 	);

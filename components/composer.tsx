@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
+import { CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
@@ -16,27 +16,16 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
  * Corner-radius math (concentric with the shell): shell rounded-2xl (16px) −
  * row padding p-1.5 (6px) = button rounded-[10px] = 25% of the 40px button.
  */
-/** What one Enter press does, in precedence order: stop a busy stream,
- *  otherwise send the message, otherwise — practice sessions only — fire
- *  the next-problem signal while the between-problems pause is live
- *  (owner round 16: Enter on an EMPTY composer is the go-ahead; typing
- *  anything makes Enter a send again). Pure so the static-render harness
- *  can pin the decision (key events can't be simulated in
- *  renderToStaticMarkup). */
 export function enterAction(state: {
 	busy: boolean;
 	canSend: boolean;
-	/** The between-problems pause is live: practice session, nothing
-	 *  active, no turn/compaction in flight (the caller's fold). */
-	nextProblem?: boolean;
-}): "stop" | "send" | "next" | "none" {
+}): "stop" | "send" | "none" {
 	// Composer steering (owner arc 2026-10-03): while a turn runs, typed
 	// text makes Enter a STEER (the queue-and-redirect send); Enter with
 	// an empty composer stays the stop shortcut. The button itself keeps
 	// the square — Stop stays one click away at all times.
 	if (state.busy) return state.canSend ? "send" : "stop";
 	if (state.canSend) return "send";
-	if (state.nextProblem) return "next";
 	return "none";
 }
 
@@ -58,8 +47,6 @@ export function ChatSessionComposer({
 	inputRef,
 	onEscape,
 	placeholder,
-	nextProblem,
-	onNext,
 	pendingInput = false,
 }: {
 	busy: boolean;
@@ -74,8 +61,6 @@ export function ChatSessionComposer({
 	inputRef?: React.RefObject<HTMLDivElement | null>;
 	onEscape?: () => void;
 	placeholder?: string;
-	nextProblem?: boolean;
-	onNext?: () => void;
 	pendingInput?: boolean;
 }) {
 	const [draft, setDraft] = useState(value);
@@ -98,8 +83,6 @@ export function ChatSessionComposer({
 			inputRef={inputRef}
 			onEscape={onEscape}
 			placeholder={placeholder}
-			nextProblem={nextProblem}
-			onNext={onNext}
 		/>
 	);
 }
@@ -115,8 +98,6 @@ export function Composer({
 	inputRef,
 	onEscape,
 	placeholder = "Ask, answer, or steer the lesson…",
-	nextProblem = false,
-	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
 }: {
@@ -137,23 +118,15 @@ export function Composer({
 	 *  active sessions read "Ask, answer, or steer the lesson…"; the fresh
 	 *  new-session page asks the graph view's opening question instead. */
 	placeholder?: string;
-	/** The practice pause is live (owner round 16): Enter on the empty
-	 *  composer fires the next-problem signal instead of doing nothing —
-	 *  the keyboard-first move-on. */
-	nextProblem?: boolean;
-	/** The signal's dispatcher (send({type:"next"})) — the chip and the
-	 *  empty-Enter share it. */
-	onNext?: () => void;
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const act = () => {
-		const action = enterAction({ busy, canSend, nextProblem });
+		const action = enterAction({ busy, canSend });
 		if (action === "stop") onStop();
 		else if (action === "send") onSend();
-		else if (action === "next") onNext?.();
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
@@ -204,39 +177,20 @@ export function Composer({
 				 only an empty composer morphs it to Stop. ESC keeps its
 				 confirm-popup abort in every state, so stop is never
 				 unreachable. No tooltip — the ↵ glyph is the affordance
-				 (owner, subtlety round 2026-09-25).
-
-				 THE NEXT MORPH (owner round 16 refinement, 2026-10-06): an
-				 empty composer in the practice pause morphs the button into
-				 a wide green NEXT PROBLEM — the affordance IS the button
-				 (click and Enter share one lane), and typing anything
-				 returns the regular send. The green is the app's correct-
-				 answer register (answered-card's success token). */}
-				{nextProblem && !busy && !canSend ? (
-					<button
-						type="submit"
-						data-testid="next-problem-button"
-						aria-label="Next problem"
-						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
-					>
-						Next problem
-						<ArrowRightIcon className="size-4" />
-					</button>
-				) : (
-					<button
-						type="submit"
-						aria-label={busy && !canSend ? "Stop" : "Send"}
-						disabled={!busy && !canSend}
-						className={cn(
-							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
-							busy && !canSend
-								? "bg-secondary text-foreground hover:bg-accent"
-								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
-						)}
-					>
-						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
-					</button>
+				 (owner, subtlety round 2026-09-25). */}
+			<button
+				type="submit"
+				aria-label={busy && !canSend ? "Stop" : "Send"}
+				disabled={!busy && !canSend}
+				className={cn(
+					"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
+					busy && !canSend
+						? "bg-secondary text-foreground hover:bg-accent"
+						: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
 				)}
+			>
+				{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
+			</button>
 		</form>
 	);
 }

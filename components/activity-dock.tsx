@@ -312,6 +312,8 @@ function useNow(active: boolean): number {
 
 const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 	research: SearchIcon,
+	"source-scout": SearchIcon,
+	"stack-build": ClapperboardIcon,
 	demo: PlayIcon,
 	visual: PenToolIcon,
 	pdf: FileTextIcon, // sources v0 — type-forced entry (JobKind grew "pdf")

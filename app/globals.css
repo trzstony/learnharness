@@ -922,3 +922,57 @@ body {
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
 }
+
+.lh-material-reader [data-material-highlight] {
+	background: color-mix(in srgb, var(--lh-warning) 24%, transparent);
+	color: inherit;
+	border-radius: 2px;
+}
+.lh-material-reader .lh-prose [data-material-highlight] { width: fit-content; max-width: 100%; }
+.material-pdf-page {
+	--scale-round-x: 1px;
+	--scale-round-y: 1px;
+}
+.material-pdf-page canvas { display: block; width: 100%; height: 100%; }
+/* PDF.js supplies exact positions, font metrics, and text transforms for the
+   transparent selectable layer above the original printed page. */
+.material-pdf-text {
+	position: absolute;
+	inset: 0;
+	overflow: clip;
+	line-height: 1;
+	letter-spacing: normal;
+	word-spacing: normal;
+	text-align: initial;
+	text-size-adjust: none;
+	transform-origin: 0 0;
+	--min-font-size: 1;
+	--text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+}
+.material-pdf-text :is(span, br) {
+	position: absolute;
+	white-space: pre;
+	color: transparent;
+	cursor: text;
+	user-select: text;
+	transform-origin: 0 0;
+	font-size: calc(var(--text-scale-factor) * var(--font-height, 0px));
+	transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(calc(1 / var(--min-font-size)));
+}
+.material-pdf-text .markedContent { display: contents; }
+.material-pdf-text[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.material-pdf-text[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.material-pdf-text[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.lh-material-reader .material-pdf-page [data-material-highlight] { color: transparent; background: rgb(255 200 24 / 38%); }
+.lh-material-reader .material-pdf-page [data-material-covered] { background: transparent; }
+::highlight(material-demo) {
+	background: rgb(77 150 245 / 26%);
+}
+::highlight(material-demo-active) {
+	background: rgb(77 150 245 / 46%);
+}
+.lh-material-reader [data-material-demo-opener]:focus-visible {
+	outline: 2px solid #4087e0;
+	outline-offset: 2px;
+}
+.material-pdf-text ::selection { color: transparent; background: rgb(54 132 240 / 35%); }

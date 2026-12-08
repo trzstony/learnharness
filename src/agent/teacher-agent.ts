@@ -1,8 +1,16 @@
 import { Agent } from "@earendil-works/pi-agent-core";
-import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentEvent, AgentMessage, AgentTool, BeforeToolCallContext } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult } from "./tool-execute.ts";
 import { providerEventObserver } from "./provider-events.ts";
-import type { Usage } from "@earendil-works/pi-ai";
+import {
+	createAssistantMessageEventStream,
+	type Api,
+	type AssistantMessage,
+	type Model,
+	type StreamFunction,
+	type Usage,
+} from "@earendil-works/pi-ai";
+import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
 import { effectivePromptSegments } from "./prompt-segments.ts";
@@ -14,16 +22,19 @@ import {
 	type ProberToolContext,
 	type TeacherToolContext,
 } from "./tools.ts";
-import { practiceTools, createPracticeGate, type PracticeGate, type PracticeToolContext } from "./tools/practice.ts";
-import { pluginProblemTools, isPluginProblemPoseAcknowledgment, type NativePluginProblemContribution } from "./plugin-problem-tools.ts";
 import { healToolRecord, withArgumentHeal } from "./tools/heal.ts";
 import { sendToUserApplies, sendToUserTool } from "./tools/send-to-user.ts";
 import { makeNarrationGuard, narrationGuardApplies, SEND_TO_USER_DELIVERY_RULE } from "./narration-guard.ts";
+import { requestsSupplementReview, type StackRecord, type StackSnapshot } from "../core/stacks.ts";
+import { readStackHistory } from "../core/stack-session.ts";
+import { learningIntentionSchema, parseLearningIntention } from "../core/stack-source-question.ts";
+import { stackInstructions, createStackTools } from "./tools/stack.ts";
+import { reviewMaterialSupport } from "./subagents/material-support.ts";
 import { createReadTool, readTool } from "./tools/read.ts";
 import { quizInputObject, quizInputProblems } from "../core/question-core.ts";
 import { QUESTION_TOOLS, TOGGLEABLE_TOOLS, type EnabledTools } from "../core/pending.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
-import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/native-messages.ts";
+import { toLlmMessages, nativeInputCause, type LhMessage } from "../core/native-messages.ts";
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
@@ -54,13 +65,13 @@ import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./p
 
 /** Which agent's prompt directory to compose. Practice (2026-10-04)
  *  composes ONLY its own directory — see prompt-segments.ts. */
-export type AgentKind = "prober" | "teacher" | "practice";
+export type AgentKind = "prober" | "teacher";
 
 /** Reserve conversation builtins even when role/mechanics/settings gates hide them.
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
-	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, "animate", "probe_done", "read", "ls", "find", "grep",
+	"plan_init", "set_learning_intention", "stack_map", "stack_passages", "present_node", "material_answer", "stack_recap", "list_sessions", "list_propositions", sendToUserTool.name,
 ] as const);
 
 // P2 (2026-09-19): segment discovery + override resolution live in ONE
@@ -100,7 +111,6 @@ export function composeInstructions(kind: AgentKind, switches?: Record<string, b
 const composedInstructions: Record<AgentKind, string> = {
 	prober: composeInstructions("prober"),
 	teacher: composeInstructions("teacher"),
-	practice: composeInstructions("practice"),
 };
 
 // Money channel (wave 4): the chat-handler passes a per-turn collector;
@@ -134,7 +144,6 @@ export interface AgentBuildOptions {
 		instructions: readonly string[];
 		tools: readonly AgentTool<any>[];
 		questionTypes?: readonly NativePluginQuestionContribution[];
-		problemTypes?: readonly NativePluginProblemContribution[];
 	};
 	/** The resolved per-user tool toggles (core/pending EnabledTools — the
 	 *  2026-09-19 P2 bridge: Platform's chat-handler passes
@@ -179,7 +188,7 @@ export interface AgentBuildOptions {
  * (owner ruling 2026-09-25: no maximum-agent-turns net on the teaching
  * turn).
  */
-function makeQuestionStopper(kind: AgentKind) {
+function makeQuestionStopper() {
 	return (context: {
 		message: { content: Array<{ type: string; id?: string; name?: string }> };
 		toolResults: Array<{ toolCallId: string; isError?: boolean }>;
@@ -187,8 +196,7 @@ function makeQuestionStopper(kind: AgentKind) {
 		const called = new Set(
 			context.message.content
 				.filter((c) => c.type === "toolCall" && c.name !== undefined && (
-					(QUESTION_TOOLS as readonly string[]).includes(c.name) ||
-					(kind === "practice" && c.name === PRACTICE_PROBLEM_TOOL)
+					(QUESTION_TOOLS as readonly string[]).includes(c.name)
 				))
 				.map((c) => c.id!),
 		);
@@ -201,19 +209,114 @@ function makeQuestionStopper(kind: AgentKind) {
 	};
 }
 
+function isEmptyLengthResponse(message: AssistantMessage): boolean {
+	if (message.stopReason !== "length") return false;
+	return !message.content.some(
+		(block) =>
+			block.type === "toolCall" ||
+			(block.type === "text" && block.text.trim().length > 0),
+	);
+}
+
+function emptyLengthErrorMessage(model: Model<Api>): string {
+	// The engine's model metadata is not necessarily the limit used by the
+	// provider for this call (custom endpoint pins can change mid-run).
+	const customGuidance = model.provider === CUSTOM_PROVIDER.id
+		? " Check the model's maximum output in Settings → Providers → Custom endpoint."
+		: "";
+	return `The model hit an output limit before this response produced a reply. Lower the thinking level if supported.${customGuidance} If Retry isn't available, send a new message to continue.`;
+}
+
+function normalizeEmptyLengthResponse(message: AssistantMessage, model: Model<Api>): AssistantMessage {
+	if (!isEmptyLengthResponse(message)) return message;
+	return {
+		...message,
+		stopReason: "error",
+		errorMessage: emptyLengthErrorMessage(model),
+	};
+}
+
+/**
+ * Guard foreground turns against silent empty length-truncated responses
+ * (issue #642): when a model spends its entire output budget on thinking
+ * (or emits no visible text and no tool calls) and stops with `length`,
+ * surface it as a retryable provider error instead of ending the turn
+ * silently. Partial visible text and truncated tool calls pass through
+ * untouched (pi-agent-core handles truncated tool calls via error results).
+ */
+function guardEmptyLengthStream(streamFn: StreamFunction): StreamFunction {
+	return (model, context, options) => {
+		const source = streamFn(model, context, options);
+		const output = createAssistantMessageEventStream();
+		void (async () => {
+			let terminal = false;
+			try {
+				for await (const event of source) {
+					if (event.type === "done") {
+						terminal = true;
+						const normalized = normalizeEmptyLengthResponse(event.message, model);
+						output.push(
+							normalized === event.message
+								? event
+								: { type: "error", reason: "error", error: normalized },
+						);
+					} else {
+						if (event.type === "error") terminal = true;
+						output.push(event);
+					}
+				}
+				if (!terminal) {
+					const final = await source.result();
+					output.end(normalizeEmptyLengthResponse(final, model));
+					return;
+				}
+			} catch (err) {
+				if (!terminal) {
+					const reason = options?.signal?.aborted ? "aborted" : "error";
+					output.push({
+						type: "error",
+						reason,
+						error: {
+							role: "assistant",
+							api: model.api,
+							provider: model.provider,
+							model: model.id,
+							content: [],
+							usage: {
+								input: 0,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								totalTokens: 0,
+								cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							},
+							stopReason: reason,
+							errorMessage: err instanceof Error ? err.message : String(err),
+							timestamp: Date.now(),
+						},
+					});
+				}
+			} finally {
+				output.end();
+			}
+		})();
+		return output;
+	};
+}
+
 function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: AgentTool<any, any>[], nodeExists?: (nodeId: string) => boolean,
-	practice?: { gate: PracticeGate; graphNodes: PracticeToolContext["graphNodes"] }) {
+	stack?: { prompt: string; remainingOverview?: ReadonlySet<string> }) {
 	// Practice never reaches the role fallback (the handler ALWAYS injects
 	// the session's conversation engine — practice rides the same
 	// conversation-spec resolution as teaching); the cast keeps AgentKind
 	// ("practice" is not a ModelRole) honest about that.
 	const engine = opts.engine ?? piEngineFor(kind as "prober" | "teacher");
-	const stopper = makeQuestionStopper(kind);
+	const stopper = makeQuestionStopper();
 	const narrationGuard = narrationGuardApplies(kind, engine.model, opts.tools !== undefined);
 	const narrationHooks = narrationGuard ? makeNarrationGuard() : undefined;
-	const composedPrompt = opts.promptSwitches
+	const composedPrompt = stack?.prompt ?? (opts.promptSwitches
 		? composeInstructions(kind, opts.promptSwitches)
-		: composedInstructions[kind]!;
+		: composedInstructions[kind]!);
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	// Bind native read and preserve the kind/model-aware Claude output gate
 	// before resolving additive plugins. Explicit registries remain caller-owned.
@@ -225,13 +328,16 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			? [withArgumentHeal(sendToUserTool)]
 			: []),
 	];
-	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
+	const canDispatchDemo = kind === "teacher" && builtinTools.some(tool => tool.name === "demo");
+	const remainingOverview = stack?.remainingOverview;
+	const preparingStack = stack !== undefined && remainingOverview === undefined;
+	let overviewRetryAfter: number | undefined;
+	const contributions = !preparingStack && opts.tools === undefined && opts.chatId && opts.pluginContributions
 		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
-	const problemTools = kind === "practice" && practice && opts.chatId
-		? pluginProblemTools(contributions?.problemTypes ?? [], opts.chatId, practice.gate, practice.graphNodes) : [];
+
 	// Never replace the builtin prompt or tools, or mutate an already-running Agent.
 	const systemPrompt = contributions?.instructions.length
 		? [builtinPrompt, ...contributions.instructions].join("\n\n---\n\n")
@@ -248,16 +354,26 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
+			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? [])] : builtinTools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: engine.streamFn,
+		streamFn: guardEmptyLengthStream(engine.streamFn),
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// Both policies share the SDK hook: preserve delivered-prose tracking
 		// and exact plugin occurrence binding rather than overwriting either.
-		...(questionLedger || narrationHooks ? {
+		...(questionLedger || narrationHooks || canDispatchDemo || remainingOverview?.size ? {
 			...narrationHooks,
-			beforeToolCall: async (context: import("@earendil-works/pi-agent-core").BeforeToolCallContext) => {
+			beforeToolCall: async (context: BeforeToolCallContext) => {
+				const name = context.toolCall.name;
+				if (remainingOverview?.size && name === "present_node" && context.assistantMessage.content.find(
+					part => part.type === "toolCall" && part.name === "present_node",
+				) !== context.toolCall) {
+					return { block: true, reason: "Open one overview slide per tool step so its teaching stays on that slide." };
+				}
+				if (canDispatchDemo && ((QUESTION_TOOLS as readonly string[]).includes(name) || questionLedger?.tools.some(tool => tool.name === name)) &&
+					context.assistantMessage.content.some(part => part.type === "toolCall" && part.name === "demo")) {
+					return { block: true, reason: "The demo for this step must arrive before you ask the learner's question." };
+				}
 				const guarded = await narrationHooks?.beforeToolCall?.(context);
 				if (guarded?.block) return guarded;
 				questionLedger?.validatedCall(context);
@@ -269,7 +385,24 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		// exits BEFORE the steering poll — the parked-marker stranding our
 		// Wave C registerLiveAgent-before-runPiTurn design depends on.
 		// undefined preserves normal scheduling (the old boolean false).
-		finishTurn: (turn) => (turn.toolResults.some(result => questionLedger?.isAcknowledgment(result) || (kind === "practice" && isPluginProblemPoseAcknowledgment(result))) || stopper(turn) ? { action: "end" } : undefined),
+		finishTurn: (turn) => {
+			if (turn.toolResults.some(result => !result.isError && (
+				canDispatchDemo && result.toolName === "demo" ||
+				questionLedger?.isAcknowledgment(result) ||
+				stack && (requestsSupplementReview(result) || result.toolName === "quiz" && result.details === null || result.toolName === "set_learning_intention" ||
+					result.toolName === "stack_recap" && (result.details as { waitForLearner?: boolean } | undefined)?.waitForLearner)
+			)) || stopper(turn)) return { action: "end" };
+			if (remainingOverview?.size && turn.message.stopReason === "stop") {
+				const history = readStackHistory(turn.context.messages as LhMessage[]);
+				const presented = history.presentations.filter(slide => remainingOverview.has(slide.nodeId)).length;
+				// Give the teacher another step if it paused mid-overview. Require progress before retrying again.
+				if (presented < remainingOverview.size && presented !== overviewRetryAfter) {
+					overviewRetryAfter = presented;
+					return { action: "continue" };
+				}
+			}
+			return undefined;
+		},
 		// Wave C (2026-09-26, owner correction same day): markers handed to a
 		// live run drain from pi's STEERING queue — the lesson loop is one
 		// continuous teach→quiz→teach run, so delivery must inject at turn
@@ -388,25 +521,79 @@ export function bareQuestionTools(): Record<string, AgentTool<any>> {
 	});
 }
 
-/**
- * The PRACTITIONER (practice sessions, owner design 2026-10-04): built
- * from turn 1 of a kind:"practice" session — no prober→teacher split,
- * no plan tools, no question tools. Its ENTIRE registry is
- * problem + conclude (tools/practice.ts); the doctrine prompt
- * (prompts/practice/) carries the method. A successful problem pose ends
- * the run, natively for a problem-only batch and via the shared stop hook
- * for a mixed batch (including caller-injected legacy output tools).
- * Practice uses ordinary final prose, not the explicit output tool.
- */
-export function createPracticeAgent(ctx: PracticeToolContext, opts: AgentBuildOptions = {}) {
-	// Explicit test registries bypass all builtin construction and contributions.
-	if (opts.tools !== undefined) return baseAgentOptions("practice", opts, Object.values(opts.tools));
-	const gate = createPracticeGate(ctx);
-	return baseAgentOptions("practice", opts, Object.values(practiceTools(ctx, gate)), undefined, { gate, graphNodes: ctx.graphNodes });
+export function createStackAgent(
+	context: Omit<Parameters<typeof createStackTools>[0], "snapshot" | "reviewSupport"> & {
+		snapshot: StackSnapshot | null; record: StackRecord; reviewSupport?: Parameters<typeof createStackTools>[0]["reviewSupport"];
+	},
+	teacher: TeacherToolContext,
+	opts: AgentBuildOptions,
+) {
+	let instructions: string;
+	let tools: Record<string, AgentTool<any>> = {};
+	let remainingOverview: Set<string> | undefined;
+	const { record, snapshot } = context;
+	if (snapshot) {
+		const presented = new Set(readStackHistory(context.messages).presentations.map(node => node.nodeId));
+		remainingOverview = new Set(snapshot.map.nodes.filter(node => node.layer === 0 && !presented.has(node.id)).map(node => node.id));
+		const standard = createTeacherTools(teacher, opts.toolToggles);
+		delete standard.plan_init;
+		delete standard.quiz;
+		delete standard.explain;
+		delete standard.ask_user_question;
+		const reviewSupport = context.reviewSupport ?? ((request, signal) =>
+			reviewMaterialSupport(request, opts.engine ?? piEngineFor("teacher"), signal, opts.onUsage));
+		tools = { ...standard, ...createStackTools({ ...context, snapshot, reviewSupport }) };
+		instructions = stackInstructions;
+	} else if (record.source === "framework" && record.build.status === "waiting" && !record.intention) {
+		const asked = context.messages.some(message => message.role === "toolResult" &&
+			message.toolName === "ask_user_question" && !message.isError &&
+			(message.details as { dismissed?: boolean } | null)?.dismissed !== true);
+		let clarificationPending = false;
+		let intentionRecorded = false;
+		tools = {
+			...(!asked ? { ask_user_question: {
+				...askUserQuestionTool,
+				executionMode: "sequential",
+				execute: async (...args: Parameters<typeof askUserQuestionTool.execute>) => {
+					if (clarificationPending || intentionRecorded) return invalidInputResult("ask_user_question", ["Ask for clarification only once, before recording the intention."]);
+					const result = await askUserQuestionTool.execute(...args);
+					clarificationPending = !result.isError;
+					return result;
+				},
+			} } : {}),
+			set_learning_intention: {
+				name: "set_learning_intention", label: "Set learning intention",
+				description: "Record the learner’s question and what they want to understand or do afterwards. This starts source scouting.",
+				parameters: learningIntentionSchema,
+				executionMode: "sequential",
+				execute: async (_id, input) => {
+					if (clarificationPending || intentionRecorded) return invalidInputResult("set_learning_intention", ["Wait for the learner or for source scouting."]);
+					const intention = parseLearningIntention(input);
+					if (!intention) return invalidInputResult("set_learning_intention", ["Provide the question and desired outcome."]);
+					intentionRecorded = true;
+				return { content: [{ type: "text", text: "Learning intention recorded. The app will choose a reference and prepare the lesson." }], details: intention, terminate: true };
+				},
+			},
+		};
+		instructions = "Read the learner’s request and capture their learning intention with set_learning_intention. " +
+			(asked ? "Use their clarification and their opening request to establish the question and outcome. " :
+				"Ask one brief free-text question with ask_user_question only if the goal is unclear. Otherwise use the opening request. ") +
+			"Once you record the intention, the app chooses the reference and builds the lesson automatically.";
+	} else if (record.build.status === "failed") {
+		instructions = `Reference preparation failed. Saved error: ${record.build.error ?? "Unknown error."} In one line, state the error and point the learner to Retry reference.`;
+	} else {
+		instructions = `Stack preparation status: ${record.build.status}. ${record.build.error ?? ""} The app chooses the reference automatically. State what is happening in one line and wait. Start teaching once the stack is ready.`;
+	}
+	const fragments = effectivePromptSegments("teacher", opts.promptSwitches ?? {})
+		.filter(segment => segment.path.startsWith("shared/") || (snapshot && (
+			segment.path === "teacher/50-demos.md" || segment.path === "teacher/55-images.md"
+		)))
+		.map(segment => segment.enabled ? segment.overrideText : segment.sourceText).join("\n\n");
+	return baseAgentOptions("teacher", opts, Object.values(healToolRecord(tools)), id => snapshot?.map.nodes.some(node => node.id === id) ?? false,
+		{ prompt: `${instructions}\n\n${fragments}`, remainingOverview });
 }
 
 export type ProberAgent = ReturnType<typeof createProberAgent>;
 export type TeacherAgent = ReturnType<typeof createTeacherAgent>;
-export type PracticeAgent = ReturnType<typeof createPracticeAgent>;
-export type TeachingAgent = ProberAgent | TeacherAgent | PracticeAgent;
+export type TeachingAgent = ProberAgent | TeacherAgent;
 

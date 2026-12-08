@@ -3,8 +3,7 @@
 Current API v1 contract for the matching source/build; use documentation/types matching
 the target app. Use the downloaded skill's `bundle.json` to identify the app;
 API v1 alone does not identify every available capability. Exact types live in `src/core/plugin-submissions.ts`
-and `plugin-ui.ts`. Custom practice submissions additionally follow the
-[problem contract](plugin-problem-contract.md).
+and `plugin-ui.ts`.
 
 ## 1. Boundary
 
@@ -30,10 +29,8 @@ arbitrary interleaving is not promised.
 | `type` | Mutable learner channels |
 | --- | --- |
 | `text` | `content` (send vs steer is host delivery) |
-| `thinking` | `content` on a captured native practice problem |
 | `answer` | `answer: PluginBuiltinSubmissionAnswer`, `thinking`, `readingThinking` |
 | `plugin-question-answer` | JSON `answer`, `answerImages`, `thinking`, `readingThinking` |
-| `plugin-problem-submission` | JSON `submission`, `submissionImages`, `thinking` |
 
 `PluginBuiltinSubmissionAnswer` contains optional `dontKnow`, stable option `values`
 (not display indices), `other`, `text`, `confidence`, plus `images`. Thinking stays
@@ -52,7 +49,6 @@ coercion, trimming or truthiness filtering.
 | `thinking` | `problem:{occurrence,statement}`, `channels:["content"]` |
 | `answer` | Learner-facing `ClientQuestion` plus `occurrence`, optional `questionType`, actual displayed options/stable values; applicable answer/thinking/reading channels |
 | `plugin-question-answer` | `question:{questionId,occurrence,pluginId,typeId,contractVersion,label,variant,showThinking}`; applicable answer/thinking/reading channels |
-| `plugin-problem-submission` | `problem:{problemId,occurrence,pluginId,typeId,contractVersion,label,statement}`; `channels:["submission","thinking"]` |
 
 `PluginSubmissionOccurrence` is exactly `{messageId,contentIndex,toolCallId,toolName}`.
 `PluginSubmissionChannel` includes content, answer, submission, thinking and readingThinking.
@@ -103,7 +99,7 @@ cancels preparation, not silent omission; new registrations join the next attemp
 ## 5. Preparation, acceptance and retries
 
 One runner covers normal/contextual/opening messages, busy steers, builtin/custom answers
-and native/custom practice submissions:
+submissions:
 
 1. Capture the native view/occurrence and reserve one attempt **before any await**.
 2. Finish original-target dictation/editor publication. Recheck identity; capture final
@@ -161,7 +157,7 @@ presence. Practice custom submissions have submission/thinking, not reading-thin
 
 Use additive optional native image fields beside existing strings; old records replay without
 migration. Text/steer/native-thinking inputs carry optional `images`; builtin/plugin answers
-carry channelled images; custom practice carries submission/thinking images. Empty arrays omit
+carry channelled images. Empty arrays omit
 on write. Strings remain each channel's sole text authority. New builtin/thinking UI requests
 include exact occurrence; fresh image-bearing requests require that binding, while old
 non-image callers remain compatible. Recheck canonical target after server awaits.
@@ -182,10 +178,8 @@ infer acceptance from reconciliation.
 | Channel | Saved/UI placement | Model placement |
 | --- | --- | --- |
 | Message/steer | Native user image blocks | Native user images |
-| Native practice thinking | Marker details / thinking block | Labelled text + native images |
 | Builtin/custom question answer | Host answer container | Native answer tool result |
 | Question thinking / reading | Separate host thinking containers | Separately labelled sections in tool result |
-| Custom practice submission / thinking | Marker details / submitted card and thinking | Labelled submission/thinking + native images |
 
 Model bytes must be native image content, never metadata-only or base64 inside answer JSON.
 Question result channel order is answer, thinking, reading-thinking. Shared submitted images
@@ -225,7 +219,7 @@ openSurface(target: PluginSurfaceTarget, props: PluginSurfaceProps, options: Plu
 `PluginSurfaceTarget` is opaque host identity, not DOM, a persisted session ID or backend
 serializable token. Native action/submission context exposes it. Targetless invocation
 captures the active page boundary **once synchronously** (plugin views, chat, Home, New Draft),
-not a later page after awaits. Explicit targets identify one mounted native teaching/practice
+not a later page after awaits. Explicit targets identify one mounted native teaching
 view. Missing/expired live boundaries throw `Surface target is no longer active`; returning
 to the same session never revives a token. Already-aborted signals return inert handles before
 boundary resolution. Recheck expiry at mount commit; late expiry disposes/reports.

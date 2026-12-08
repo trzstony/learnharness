@@ -24,7 +24,7 @@
  *     would shadow every settings-page key change until restart.
  */
 
-const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, screen, session, shell, dialog } = require("electron");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
@@ -796,20 +796,19 @@ async function main() {
 		checkForUpdates({ manual: true });
 	});
 
-	// Sidebar-at-narrow-window (owner, 2026-09-17): the renderer auto-closes
-	// the sidebar below SIDEBAR_AUTOCLOSE (928px); opening it again at that
-	// width asks the window to widen instead — the layout never has to
-	// accommodate a narrow window + open sidebar. Top-left stays fixed, the
-	// window grows right. No-op when already wide.
 	// The renderer's first paint can race did-finish-load — it asks for
 	// the current factor itself (mirrors "lh:zoom" pushes).
 	ipcMain.handle("lh:zoom:get", (event) => BrowserWindow.fromWebContents(event.sender)?.webContents.getZoomFactor() ?? 1);
 	ipcMain.on("lh:expand-window", (event) => {
 		const win = BrowserWindow.fromWebContents(event.sender);
-		if (!win) return;
-		const { x, y, width, height } = win.getBounds();
-		const target = SIDEBAR_AUTOCLOSE;
-		if (width < target) win.setBounds({ x, y, width: target, height });
+		if (!win || win.isFullScreen() || win.isMaximized()) return;
+		// The cutoff is in CSS pixels. Native bounds use device-independent pixels.
+		const needed = Math.ceil(SIDEBAR_AUTOCLOSE * win.webContents.getZoomFactor()) - win.getContentBounds().width;
+		if (needed <= 0) return;
+		const bounds = win.getBounds();
+		const workArea = screen.getDisplayMatching(bounds).workArea;
+		const target = Math.min(bounds.width + needed, workArea.x + workArea.width - bounds.x);
+		if (target > bounds.width) win.setBounds({ ...bounds, width: target });
 	});
 	// The renderer reports every appearance write (and the record on load):
 	// the chrome follows without a restart.

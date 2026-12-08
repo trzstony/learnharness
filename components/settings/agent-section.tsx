@@ -7,7 +7,7 @@
  *
  * Model slots (model-slots wave, 2026-09-20, owner ruling: SLOTS ONLY —
  * the six per-role rows disappeared; per-role overrides remain in the
- * schema for a future advanced surface): Strong = Prober + Teacher, Cheap
+ * schema for a future advanced surface): Strong = Teacher, Cheap
  * = the five workhorse roles, Vision = Visual maker + PDF reader. Each
  * slot row carries the shared dropdown (fuzzy search, arrow-walk, Enter
  * pick — ModelMenuList/ThinkingMenuList from ./model-menu.tsx) over the
@@ -35,7 +35,7 @@
  * Absent key = enabled in the schema; the UI writes explicit booleans for
  * all four (simpler to reason about, sanitize-equivalent).
  *
- * Prompts: GET /api/settings/prompts segments — Teacher, Prober, Practice,
+ * Prompts: GET /api/settings/prompts segments — Teacher,
  * then Shared LAST. The server returns each agent's actual segments,
  * including its shared subset; sectionedSegments deduplicates shared
  * chunks and derives per-fragment usage from membership in those lists.
@@ -66,11 +66,11 @@ import {
 	COMPACTION_THRESHOLD_FLOOR,
 	MODEL_SLOTS,
 	SEARCH_ENGINES,
+	TOGGLEABLE_TOOLS,
 	resolveSettings,
 	isFileAccessFolder,
 	type AgentSettings,
 	type CompactionSettings,
-	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
 	type SearchEngineId,
@@ -93,7 +93,7 @@ const SLOT_META: Record<ModelSlotName, { label: string; roster: string }> = {
 
 /** The owner's final toggleable-tool list (confirm with the user before
  *  changing — the Teacher stream settled this 2026-09-19). */
-export const TOGGLE_TOOLS = ["research", "demo", "visual", "pdf", "animate"] as const;
+export const TOGGLE_TOOLS = TOGGLEABLE_TOOLS;
 
 const CATALOG_REFRESH_MESSAGES: Record<ModelCatalogRefreshOutcome | "pending" | "failed", string> = {
 	pending: "Refreshing…",
@@ -134,7 +134,7 @@ interface SegmentInfo {
 	shared: boolean;
 }
 
-type PromptView = Record<"teacher" | "prober" | "practice", SegmentInfo[]>;
+type PromptView = { teacher: SegmentInfo[] };
 type PromptRow = SegmentInfo & { usageHint?: string };
 
 /** Compose: one tool toggled, the rest of the section carried verbatim.
@@ -207,14 +207,6 @@ export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics
 	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
 }
 
-/** Compose the prober graph-tools toggle (wave 7): its own key in the
- *  agent section — never in the tool-toggles map (owner ruling). Absent =
- *  ON (the toggle discipline); the write is explicit either way, so an
- *  explicit-off record stays visible as stored. Pure — exported for tests. */
-export function composeGraphTools(agent: AgentSettings | undefined, on: boolean): AgentSettings {
-	return { ...agent, graphTools: { enabled: on } };
-}
-
 /** Compose: one slot's model/thinking override. Empty model = absent
  *  override (Default — falls to the factory pin); empty thinking = the
  *  tier keeps its resolved thinking budget. Per-field independence, same
@@ -270,33 +262,12 @@ export interface PromptSection {
 	segments: PromptRow[];
 }
 
-/** Keep each agent's own assembly order, then list shared chunks once.
- *  Usage is derived from the API's actual per-agent membership, never a
- *  second copy of the runtime's Practice shared-fragment allowlist.
- *  Pure — exported for tests. */
+/** Keep the teacher's prompt order and render each shared file once. */
 export function sectionedSegments(view: PromptView): PromptSection[] {
-	const agents = [
-		{ id: "teacher", label: "Teacher" },
-		{ id: "prober", label: "Prober" },
-		{ id: "practice", label: "Practice" },
-	] as const;
-	const shared = new Map<string, SegmentInfo>();
-	for (const { id } of agents) {
-		for (const segment of view[id]) {
-			if (segment.shared && !shared.has(segment.path)) shared.set(segment.path, segment);
-		}
-	}
+	const shared = new Map(view.teacher.filter(segment => segment.shared).map(segment => [segment.path, segment]));
 	return [
-		...agents.map(({ id, label }) => ({ id, label, segments: view[id].filter((s) => !s.shared) })),
-		{
-			id: "shared",
-			label: "Shared",
-			segments: [...shared.values()].map((segment) => {
-				const users = agents.filter(({ id }) => view[id].some((s) => s.path === segment.path)).map(({ label }) => label);
-				const usage = users.length > 1 ? `${users.slice(0, -1).join(", ")} and ${users.at(-1)}` : users[0];
-				return { ...segment, usageHint: `Used by ${usage}` };
-			}),
-		},
+		{ id: "teacher", label: "Teacher", segments: view.teacher.filter(segment => !segment.shared) },
+		{ id: "shared", label: "Shared", segments: [...shared.values()].map(segment => ({ ...segment, usageHint: "Used by Teacher" })) },
 	];
 }
 
@@ -365,7 +336,6 @@ export function AgentSection({
 	agent,
 	fileAccessError,
 	models,
-	graph,
 	compaction,
 	onSectionChange,
 	onDeletePromptOverride,
@@ -376,10 +346,6 @@ export function AgentSection({
 	fileAccessError?: string | null;
 	/** The `models` section (slot pins — engine-level, PUT /api/settings/models). */
 	models: ModelsSettings | undefined;
-	/** The `graph` section — READ ONLY here: the graphTools row composes its
-	 *  master switch (graph.enabled off dims + disables the row; the
-	 *  effective gate is server-side, per-turn fresh). */
-	graph: GraphSettings | undefined;
 	/** The `compaction` section — its own PUT (the threshold is engine
 	 *  behavior, not an agent-section key; owner round 14, Agent tab). */
 	compaction: CompactionSettings | undefined;
@@ -519,7 +485,7 @@ export function AgentSection({
 				// Only the acknowledged version changes; don't clear/dim the list
 				// while its ordinary canonical refresh catches up.
 				const update = (segments: SegmentInfo[]) => segments.map(s => s.path === path ? { ...s, enabled: on } : s);
-				setPrompts(view => view && { teacher: update(view.teacher), prober: update(view.prober), practice: update(view.practice) });
+				setPrompts(view => view && { teacher: update(view.teacher) });
 			} else setSwitchError(path);
 			switchingPrompt.current = false;
 			void readPrompts(saved);
@@ -777,41 +743,15 @@ export function AgentSection({
 			</SettingsGroup>
 
 			<SettingsGroup label="Tools" testid="group-tools">
-				{/* The prober's graph tools (wave 7, owner ruling 2026-09-23):
-				    FIRST row of the group — its subject is the map, its
-				    mechanism is agent capability, so it lives in Tools but
-				    NOT in the tool-toggles list. Its own agent-section key
-				    (agent.graphTools), the search-row hint discipline: a
-				    smaller line under it explaining what it is — this
-				    connects prior sessions' knowledge into new ones. */}
-				{(() => {
-					const graphOn = graph?.enabled ?? true;
-					return (
-						<SettingsRow
-							label="Graph tools"
-							hint={graphOn ? "Lets the tutor consult your knowledge map between sessions" : "Graph is disabled"}
-							testid="graph-tools-row"
-							dimmed={!graphOn}
-						>
-							<Toggle
-								checked={agent?.graphTools?.enabled ?? true}
-								disabled={!graphOn}
-								label="graph tools"
-								onChange={(on) => onSectionChange(composeGraphTools(agent, on))}
-							/>
-						</SettingsRow>
-					);
-				})()}
 				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
-				    of Multiple choice / Free recall is active; the choice swaps which
-				    quizzing tool BOTH agents carry (prober checks + teach checks).
+				    of Multiple choice / Free recall is selected.
 				    Persisted as agent.tools.explain; absent = Multiple choice. */}
 				{(() => {
 					const free = agent?.tools?.explain === true;
 					return (
 						<SettingsRow
 							label="Quizzing"
-							hint="How both tutors check your understanding"
+							hint="How the teacher checks your understanding"
 							testid="quiz-mechanics-row"
 						>
 							<SettingsSegmentedControl label="Quizzing mechanics" testidPrefix="quiz-mechanics"
@@ -975,7 +915,7 @@ export function AgentSection({
 				</div>}
 				{prompts && (
 					<div className="flex flex-col gap-4">
-						{/* Teacher, Prober, Practice, Shared — shared chunks once,
+						{/* Teacher and Shared — shared chunks once,
 						    each agent's own section in prompt-assembly order. */}
 						{sectionedSegments(prompts).map((section) => (
 							<div key={section.id} data-testid={`prompt-section-${section.id}`}>

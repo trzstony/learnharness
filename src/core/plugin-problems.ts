@@ -2,7 +2,8 @@
 import type { Static, TSchema } from "typebox";
 import type { PluginCleanup } from "./plugins.ts";
 import type { LhMessage } from "./native-messages.ts";
-import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
+import { validatePluginSubmissionImageArray } from "./plugin-submissions.ts";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import {
   clonePluginQuestionJson, freezePluginQuestionValue, preparePluginQuestionType, preparePluginQuestionSchema, createPluginQuestionParameters,
   type JsonValue, type PluginQuestionEditorKey, type PluginQuestionOccurrence, type PluginQuestionValidationResult,
@@ -10,6 +11,27 @@ import {
 import { checkPluginSchema, preparePluginSchema } from "./plugin-validation.ts";
 import { copyImmutableData, ImmutableReadCache } from "./immutable-data.ts";
 import { practiceProblemInputSchema } from "./practice-problems.ts";
+
+export interface PluginProblemSubmissionImages {
+  readonly submission?: readonly Readonly<ImageContent>[];
+  readonly thinking?: readonly Readonly<ImageContent>[];
+}
+
+/** Parse the image channels stored in historical Practice records. */
+export function preparePluginProblemSubmissionImages(value: unknown): PluginProblemSubmissionImages {
+  if (value === null || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).some(key => key !== "submission" && key !== "thinking")) {
+    throw new Error("Unexpected legacy image channels");
+  }
+  const record = value as Record<string, unknown>;
+  const result: Record<string, readonly Readonly<ImageContent>[]> = {};
+  for (const channel of ["submission", "thinking"] as const) {
+    if (!Object.hasOwn(record, channel)) continue;
+    const images = validatePluginSubmissionImageArray(record[channel]);
+    if (images.length) result[channel] = Object.freeze(images.map(image => Object.freeze(image)));
+  }
+  return Object.freeze(result);
+}
 
 export interface PluginProblemInput<Q = JsonValue> {
   statement: string;

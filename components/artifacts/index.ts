@@ -7,7 +7,6 @@ import { AnimateCard } from "@/components/artifacts/animation-card";
 import { ImageCard } from "@/components/artifacts/image-card";
 import { ProbeDoneCard } from "@/components/artifacts/probe-done-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
-import { ProblemCard, ConcludeCard } from "@/components/practice-cards";
 
 /**
  * Artifact renderer registry — the extension point for tool-part UI.
@@ -45,11 +44,6 @@ export const artifactRenderers: Record<string, ComponentType<ArtifactPartProps>>
 	ls: ToolCallCard,
 	find: ToolCallCard,
 	grep: ToolCallCard,
-	// The practice pair (2026-10-04): the pose renders the statement ONLY
-	// (the commitment lives in the call's arguments and never renders);
-	// the conclusion carries the outcome + verdict + the reveal.
-	problem: ProblemCard,
-	conclude: ConcludeCard,
 	// The prober's graph tools (wave 7): same quiet expandable card —
 	// collapsed one-liner (tool name + the session id for
 	// list_propositions), the tool's own compact row-per-line output

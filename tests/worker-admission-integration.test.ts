@@ -27,7 +27,7 @@ const { configureWorkerRequestAdmission } = await import("../src/agent/worker-re
 const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
 const { runVisualMaker } = await import("../src/agent/subagents/visual-maker.ts");
 const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
-const { createTeacherAgent, createProberAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { createTeacherAgent, createProberAgent } = await import("../src/agent/teacher-agent.ts");
 const { kickCompaction, awaitCompaction } = await import("../src/server/compaction.ts");
 const { activeCompactionOf, newUserMessage } = await import("../src/core/index.ts");
 const { chatStore } = await import("../src/store/chats.ts");
@@ -290,7 +290,7 @@ test("actual ctx.workers service admits user-purpose tasks and never dispatches 
 	} finally { gate.resolve(); await worker; await service.dispose(); }
 });
 
-test("same injected engine stays ungated for direct teacher/prober/practice, raw inference and production compaction", { timeout: 8_000 }, async () => {
+test("same injected engine stays ungated for direct teacher and prober, raw inference and production compaction", { timeout: 8_000 }, async () => {
 	configureWorkerRequestAdmission(() => 1);
 	const gate = deferred(), entered = deferred();
 	let calls = 0;
@@ -303,7 +303,6 @@ test("same injected engine stays ungated for direct teacher/prober/practice, raw
 		await entered.promise;
 		await createTeacherAgent(undefined, { engine, tools: {} }).prompt("Synthetic lesson");
 		await createProberAgent({} as never, { engine, tools: {} }).prompt("Synthetic probe");
-		await createPracticeAgent({} as never, { engine, tools: {} }).prompt("Synthetic practice");
 		await engine.streamFn(engine.model, normalizeContext({ messages: [newUserMessage("Raw standalone inference")] })).result();
 		const chat = chatStore.createChat("Synthetic compaction");
 		chatStore.saveMessages(chat.id, [newUserMessage("x".repeat(100_000)), newUserMessage("y".repeat(100_000)), newUserMessage("z".repeat(100_000)), newUserMessage("recent")]);
@@ -314,7 +313,7 @@ test("same injected engine stays ungated for direct teacher/prober/practice, raw
 		const record = chatStore.getChat(chat.id)!;
 		assert.ok(activeCompactionOf(record.messages), "production summarizer bypasses a fully occupied worker pool");
 		assert.equal(record.turns?.length, 1, "compaction's usage persists through the existing money channel");
-		assert.equal(calls, 6, "excluded requests dispatch while the admitted worker remains held");
+		assert.equal(calls, 5, "excluded requests dispatch while the admitted worker remains held");
 		assert.equal(engine.streamFn, sharedStream);
 	} finally { gate.resolve(); await worker; }
 });

@@ -20,7 +20,7 @@ after(() => { globalThis.fetch = fetch; fs.rmSync(root, { recursive: true, force
 const { chatStore } = await import("../src/store/chats.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const { piModels } = await import("../src/agent/models.ts");
-const { createProberAgent, createPracticeAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
 const { runPiTurn } = await import("../src/server/pi/ui-stream.ts");
 const { handleChatInput } = await import("../src/server/chat-handler.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
@@ -31,7 +31,7 @@ const { preparePluginProblemType } = await import("../src/core/plugin-problems.t
 const { newUserMessage, pendingPluginQuestionOf, activeProblemOf, activeProblemOccurrenceOf } = await import("../src/core/native-messages.ts");
 const { sideConversationEntries } = await import("../src/core/side-chat.ts");
 
-for (const practice of [false, true]) test(`${practice ? "plugin practice submission" : "plugin question answer"}: raw side cargo triggers preflight compaction before once-only processing`, { timeout: 15000 }, async () => {
+for (const practice of [false]) test(`${practice ? "plugin practice submission" : "plugin question answer"}: raw side cargo triggers preflight compaction before once-only processing`, { timeout: 15000 }, async () => {
 	const environmentVariables = process.env as Record<string, string | undefined>;
 	const environment = environmentVariables.NODE_ENV;
 	const global = globalThis as typeof globalThis & { __lhPlugins?: unknown };
@@ -63,7 +63,7 @@ for (const practice of [false, true]) test(`${practice ? "plugin practice submis
 		const contribution = { pluginId: "offline", signal: activation.signal, requireActive() {} };
 		const options = { chatId: chat.id, messages: prefix, engine: { model: pose.getModel(), streamFn: pose.streamSimple },
 			pluginContributions: () => ({ instructions: [], tools: [], ...(practice ? { problemTypes: [{ ...contribution, definition: problemDefinition }] } : { questionTypes: [{ ...contribution, definition, variant: "probe" as const }] }) }) };
-		const agent = practice ? createPracticeAgent({ chatId: chat.id, chatStore }, options) : createProberAgent({ chatId: chat.id } as never, options);
+		const agent = createProberAgent({ chatId: chat.id } as never, options);
 		let canonical: LhMessage[] = [];
 		const turn = runPiTurn({ agent, onFinish(messages) { canonical = messages as LhMessage[]; } });
 		await new Response(turn.subscribe()).text();
@@ -79,7 +79,7 @@ for (const practice of [false, true]) test(`${practice ? "plugin practice submis
 		chatStore.updateSideChats(chat.id, () => [{ id: "side_pending", anchor: { messageId: "earlier_lesson", partId: "earlier_lesson-t0", blockIndex: 0, blockText: "Saved earlier lesson." }, open: true, createdAt: at,
 			messages: [{ id: "side_raw", role: "assistant", text: "NEW_SIDE_CARGO ".repeat(8000), at }] }]);
 		const saved = chatStore.getChat(chat.id)!;
-		const promptTokens = Math.ceil(composeInstructions(practice ? "practice" : "teacher").length / 4);
+		const promptTokens = Math.ceil(composeInstructions("teacher").length / 4);
 		assert.ok(projectedContextTokens(canonical, promptTokens) < 80000, "saved history alone does not trigger compaction");
 		assert.ok(projectedContextTokens([...canonical, ...sideConversationEntries(saved)], promptTokens) > 80000, "only new raw side cargo crosses the trigger");
 		const modelFaux = createFauxCore({});
@@ -100,7 +100,8 @@ for (const practice of [false, true]) test(`${practice ? "plugin practice submis
 		writeSettings({ graph: { enabled: false }, compaction: { thresholdTokens: 80000 }, models: { strong: { model: { provider: model.provider, id: model.id } } } });
 		chatStore.saveSettings(chat.id, { model: { provider: model.provider, id: model.id } });
 		environmentVariables.NODE_ENV = "production"; // exercise the real gate, not its test-mode fast path
-		const response = await handleChatInput(chat.id, input, opts => practice ? createPracticeAgent({ chatId: chat.id, chatStore }, opts) : createProberAgent({ chatId: chat.id } as never, opts));
+		const response = await handleChatInput(chat.id, input, opts => createProberAgent({ chatId: chat.id } as never, opts),
+			{ snapshot: id => chatStore.getChat(id)?.sideChats ?? [] });
 		assert.equal(response.status, 200, await response.clone().text());
 		const live = runningTurn(chat.id); if (live) await new Response(live.subscribe()).text();
 		await response.text();

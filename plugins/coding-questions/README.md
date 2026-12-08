@@ -1,10 +1,9 @@
 # Coding questions
 
-A LearnHarness plugin for **teaching questions and coding practice**, with a syntax-colored
+A LearnHarness plugin for **teaching questions**, with a syntax-colored
 code editor, optional starter code, committed Markdown model solutions, and agent-written
 tests that run automatically on submission. The agent reviews the exact code, separate
-thinking, and recorded test observations. Practice allows repeated attempts; only the
-native **conclude** tool assesses and closes the problem.
+thinking, and recorded test observations.
 
 **Local code execution is not sandboxed.** Teacher test code and learner code run with
 LearnHarness's user permissions and inherited environment: they can access files,
@@ -19,16 +18,14 @@ with the app; writable plugin files live under
 material, not an installable Community copy. `coding-questions` is a reserved Core ID,
 even when disabled or missing. A Community fork needs its own manifest/folder ID and
 must reconsider conflicting contribution/type IDs, tool names and fence names;
-changing the package ID alone does not rename `coding_question` or `coding_problem`.
+changing the package ID alone does not rename `coding_question`.
 Do not install this build into a Community `plugins/coding-questions/` folder.
 
 
 Requires a matching LearnHarness build with the public native-question grading API
-(`registerQuestionType` with `gradeAnswer`), `registerQuestionRenderer`, the practice APIs
-`registerProblemType` with `processSubmission` and `registerProblemRenderer`, and
-`ctx.ui.mountBadge`/`ctx.ui.mountMarkdown`. Both registrations are required for this version.
-Exact placement of Test output and teaching Model solution uses the optional answered/
-submitted `footerContainer` slots; compatible hosts without these slots keep a readable
+(`registerQuestionType` with `gradeAnswer`), `registerQuestionRenderer`, and
+`ctx.ui.mountBadge`/`ctx.ui.mountMarkdown`.
+Exact placement of Test output and teaching Model solution uses the optional answered `footerContainer` slot; compatible hosts without these slots keep a readable
 body fallback. The manifest's `minAppVersion` is only a numeric baseline, not proof that a host
 provides every required capability. Use matching host documentation and types.
 
@@ -47,7 +44,7 @@ plugin. App packaging is a separate host operation.
 ## Question and test contract
 
 The plugin contributes `coding_question` only to the **teacher**, not the prober or
-practice agent. Practice agents separately receive `coding_problem` (see below). The native tool receives the host's `question`, `type`
+teacher. The native tool receives the host's `question`, `type`
 (`predict`/`check`), `nodeId`, and this payload:
 
 ```ts
@@ -181,62 +178,6 @@ protocol 2, while this plugin's compatible question contract remains version 1.
 **Do not downgrade the host with graded questions pending:** an older host can cancel
 an unreadable protocol-2 question rather than merely displaying it as unavailable.
 
-## Coding practice
-
-Practice agents receive the **coding_problem** posing tool, registered separately as
-problem type `code`, label **Coding problem**, contract version 1. The plugin/package name
-remains **Coding questions**. Teacher tooling and existing teaching history are unchanged.
-The host supplies the common fields:
-
-```ts
-{
-  statement: string;
-  mode: "recall" | "discrimination" | "composition";
-  target?: string[];
-  modelSolution: string; // committed Markdown solution, revealed only by conclusion
-  payload: {
-    language: string;
-    starterCode?: string;
-    tests: { program: string; args: string[]; code: string };
-  };
-}
-```
-
-Language and tests are required. The model solution is a **host common field**, never
-repeated inside the plugin payload. It is committed at pose time and never executed.
-The statement remains in the host's durable problem card; it is not duplicated on every
-submission. The dock uses the same editor, diagnostics and editing keys, followed by
-host **Your thinking** and one **Submit** button. There is no reading/reveal stage.
-
-Each nonblank submission runs the same recipe against `answer.txt`, with the same
-limits, permissions and cleanup described above. Its fresh attempt directory is grouped
-under `data/test-runs/<problemId>/`. The exact submitted code, separate thinking and
-`processing: {result: CodingTestResult} | {error: string}` are saved by the host before
-one ordinary practice continuation. Test failures and run errors are observations on
-accepted attempts, not admission rejections or a final correctness assessment.
-
-The learner can revise and submit repeatedly on the same active problem. Acceptance
-retains the editor value/undo state for iteration; only captured thinking that has not
-changed is cleared by the host. Native/plugin problems share one active-problem gate.
-**Only the existing conclude tool** assesses/closes the problem and reveals the original
-committed model solution in the native conclusion card. Passing tests never auto-concludes,
-and individual attempts have no Model solution toggle.
-
-Each saved attempt shows read-only code and its Tests passed/Tests failed/Could not run
-tests heading badge. The order is **submitted code → Your thinking → Test output**.
-Test output uses the same quiet, initially closed disclosure and hidden-empty-output
-policy as teaching. It uses the public `mountSubmitted` `footerContainer` below host
-images/thinking and `headerContainer` for the badge; either missing slot has body fallback.
-Older attempts are never overwritten or reprocessed when a later revision is submitted.
-Processing absent from a saved record does not invent a badge or run tests retroactively.
-
-Cancellation follows the host processing signal and existing runner cleanup; no late
-result may save after authority is lost. Navigation/disconnection alone does not cancel
-accepted work. Explicit retry may execute tests again. Missing/disabled/incompatible
-plugins keep an active problem unavailable rather than substituting a native text editor;
-the learner can use native practice dismissal. Escape in code leaves for thinking;
-Escape outside uses the native practice confirmation/layer precedence.
-
 ## Editor and native question behavior
 
 The host supplies Markdown question presentation, the card, reveal/folding, thinking
@@ -323,19 +264,16 @@ npm run test:browser          # built plugin in a disposable Chrome fixture
 Unit tests cover contracts, parser diagnostics, runner bytes/arguments/environment,
 workspace cleanup, launch errors, output limits, timeout/cancellation, registration
 and result parsing. They execute real trusted test programs; they are not sandboxed.
-The browser fixture covers editing keys, drafts, saved teaching/practice presentation,
+The browser fixture covers editing keys, drafts, saved teaching presentation,
 badges, output/solution disclosures and cleanup. It requires local Chrome/Chromium
 (`CHROME_PATH` or a supported default path) and mocks the host, including Markdown
-mounts. It does not exercise actual host submission authority, Markdown rendering,
-practice continuation or native conclusion. Those need checkout host integration tests,
+mounts. It does not exercise actual host submission authority, or Markdown rendering. Those need checkout host integration tests,
 not just this exported project.
 
 `npm run test:native` is a checkout-oriented teaching harness. It requires built plugin
 files, an already built matching host in `LH_STANDALONE`, local Chrome and the checkout's
-macOS Electron Node runtime. The host must supply question grading, practice registrations
-and answered header/footer slots. The harness copies the host into disposable storage
-and uses faux-agent traffic and installed Node test programs; it does not cover practice
-turns. Its fixture installs a Community `coding-questions` package, an admission assumption
+macOS Electron Node runtime. The host must supply question grading and answered header/footer slots. The harness copies the host into disposable storage
+and uses faux-agent traffic and installed Node test programs. Its fixture installs a Community `coding-questions` package, an admission assumption
 incompatible with the reserved Core ID on a Core-packaged host. It is not a portable
 Core smoke test or an instruction to install a Community duplicate.
 
@@ -347,22 +285,22 @@ Use synthetic data and loopback fixtures, never real learner profiles or paid pr
 
 Only type-only `learnharness-plugin-api` imports and public registration/UI contracts
 are used. Backend execution uses Node built-ins, not private host imports. The public
-`gradeAnswer`/`processSubmission` hooks supply host-owned await/save lifecycles. Optional
-answered/submitted `headerContainer` and `footerContainer` supply bounded mounts beside
+`gradeAnswer` hook supply host-owned await/save lifecycles. Optional
+answered `headerContainer` and `footerContainer` supply bounded mounts beside
 the heading and below host thinking. Public `mountMarkdown` renders saved questions and
-teaching model solutions; native practice conclusion reveals its committed solution.
-The plugin adds no submission interceptor, worker, separate agent, custom question/problem
-lifecycle, or conclusion tool. Answers/submissions stay strings; grading/processing remain
+teaching model solutions.
+The plugin adds no submission interceptor, worker, separate agent, custom question
+lifecycle, or conclusion tool. Answers stay strings. Grading remains
 separate metadata. Unavailable/disabled behavior and
 safe dismissal remain host-owned. If the API cannot support a required behavior, stop
 and request an explicit host fix.
 
 ## Source reading route
 
-- [`src/contract.ts`](src/contract.ts): separate teaching/practice definitions,
+- [`src/contract.ts`](src/contract.ts): teaching question definitions,
   schemas and model-facing execution instructions.
 - [`src/backend.ts`](src/backend.ts) → [`src/runner.ts`](src/runner.ts): public
-  grading/processing hooks, process execution, cancellation and cleanup.
+  grading hook, process execution, cancellation and cleanup.
 - [`src/main.ts`](src/main.ts) → [`src/editor.ts`](src/editor.ts),
   [`src/diagnostics.ts`](src/diagnostics.ts) and [`src/question-view.ts`](src/question-view.ts):
   renderer registration, controlled editors, advisory syntax and saved prompts.

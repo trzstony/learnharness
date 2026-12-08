@@ -1,8 +1,7 @@
-import type { PluginProblemTypeDefinition, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
+import type { PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import type { CodingTests } from "./test-result.ts";
 
 export const QUESTION_TYPE_ID = "code";
-export const PROBLEM_TYPE_ID = "code";
 export type CodingPayload = {
   language: string;
   starterCode?: string;
@@ -14,7 +13,6 @@ const executionInstructions = "On submission the exact learner code is written t
 
 export const instructions = "When a teaching prediction or understanding check calls for writing or editing code, you may use coding_question. Specify the language, optionally supply starter code, and always supply tests:{program,args,code} and modelSolution. Write modelSolution as Markdown with the model code in a fenced code block and an optional explanation; author it with the question, not after seeing the learner's answer. It is preserved with the question and revealed only in the answered transcript, not executed or automatically checked. " + executionInstructions;
 
-export const practiceInstructions = "When a practice problem calls for writing or editing code, use coding_problem. Supply the host's statement, mode, optional target, and committed modelSolution, plus payload:{language,starterCode?,tests:{program,args,code}}. Write modelSolution as Markdown with fenced solution code and an optional explanation; commit it when posing, not after seeing learner submissions. Never execute the model solution. " + executionInstructions + " A practice problem accepts repeated submissions. Test results are per-submission observations, not the final assessment and not an automatic conclusion. Review the code, separate thinking and test observations, and allow revisions. Only the existing conclude tool records your final assessment and closes the problem; the host then reveals the original committed modelSolution. Do not reveal it before conclusion.";
 
 export const definition = {
   id: QUESTION_TYPE_ID,
@@ -60,26 +58,7 @@ export const definition = {
   },
 } satisfies PluginQuestionTypeDefinition;
 
-export const problemDefinition = {
-  id: PROBLEM_TYPE_ID,
-  label: "Coding problem",
-  contractVersion: 1,
-  tool: {
-    toolName: "coding_problem",
-    description: "Pose a coding practice problem with required tests:{program,args,code}, a language, and optional starter code in payload. Commit the Markdown modelSolution in the host's common field. Each submission runs tests against answer.txt and returns observations, not a final assessment. Allow revisions and use the existing conclude tool to assess and close the problem.",
-  },
-  problemSchema: {
-    type: "object",
-    properties: {
-      language: definition.questionSchema.properties.language,
-      starterCode: definition.questionSchema.properties.starterCode,
-      tests: definition.questionSchema.properties.tests,
-    },
-    required: ["language", "tests"],
-    additionalProperties: false,
-  },
-  submissionSchema: definition.answerSchema,
-} satisfies PluginProblemTypeDefinition;
+
 
 /** Narrow the public plain-schema payload without relying on a TypeBox-only static brand. */
 export function readTests(payload: unknown): CodingTests {

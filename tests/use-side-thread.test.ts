@@ -8,7 +8,7 @@ const thread: SideChatThread = { id: "side_lesson", anchor: { messageId: "lesson
 	open: true, createdAt: "2026-11-05T00:00:00Z", messages: [{ id: "ask", role: "user", text: "Why?", at: "2026-11-05T00:00:01Z" }] };
 const open = (): SideThreadState => reduce(null, { type: "open", segmentId: "lesson", anchor, thread })!;
 
-describe("one durable side companion", () => {
+describe("one temporary side companion", () => {
 	it("opens the existing segment conversation, never a new selection-specific thread", () => {
 		const first = open();
 		assert.equal(first.threadId, "side_lesson");
@@ -48,9 +48,10 @@ describe("one durable side companion", () => {
 		assert.equal(reduce(next, { type: "done", thread }), next);
 		assert.equal(reduce(next, { type: "error", threadId: thread.id, error: "STALE" }), next);
 	});
-	it("closing only drops the view; reopening still has its durable history", () => {
-		assert.equal(reduce(open(), { type: "close" }), null);
-		assert.deepEqual(open().messages, thread.messages);
+	it("reopening after close starts without the discarded messages", () => {
+		const closed = reduce(open(), { type: "close" });
+		assert.equal(closed, null);
+		assert.deepEqual(reduce(closed, { type: "open", segmentId: "lesson", anchor, threadId: "side_new" })?.messages, []);
 	});
 	it("can float again after docking, without discarding the conversation", () => {
 		const state = reduce(reduce(open(), { type: "mode", mode: "panel" }), { type: "mode", mode: "popover" });

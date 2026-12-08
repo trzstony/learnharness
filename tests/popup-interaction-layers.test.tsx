@@ -11,6 +11,9 @@ import { installModalDom } from "./modal-dom.ts";
 import { KeysSection } from "../components/settings/keys-section.tsx";
 import { usePluginMenuDismiss } from "../components/plugin-model-picker.tsx";
 import { GraphFolderFilterControl } from "../components/graph-folder-filter.tsx";
+import { SurfaceRegion } from "../components/plugin-surfaces.tsx";
+import { ServerEventsProvider } from "../components/server-events.tsx";
+import { StackMapPopup } from "../components/stack-map.tsx";
 
 async function withDom(run: (controller: () => InteractionLayersController, render: (node: React.ReactNode) => Promise<void>) => Promise<void>) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
@@ -48,6 +51,26 @@ async function key(controller: InteractionLayersController, target: Element, val
 	});
 	return event;
 }
+
+test("the Stack popup receives clicks inside the pointer-transparent session surface", async t => {
+	t.mock.method(globalThis, "fetch", async () => Response.json({ stack: { build: { status: "waiting" } } }));
+	await withDom(async (_, render) => {
+		function StackFixture() {
+			const [open, setOpen] = useState(true);
+			return <ServerEventsProvider connect={() => ({ close() {}, onOpen() {}, onEvent() {} })}>
+				<SurfaceRegion target={undefined}>
+					{open && <StackMapPopup stackId="fixture" chatId="fixture" onClose={() => setOpen(false)} />}
+				</SurfaceRegion>
+			</ServerEventsProvider>;
+		}
+		await render(<StackFixture />);
+		const popup = document.querySelector('[role="region"][aria-label="Stack"]')!;
+		assert.ok(popup.parentElement?.classList.contains("pointer-events-none"));
+		assert.ok(popup.classList.contains("pointer-events-auto"));
+		await click('[aria-label="Stack"] button');
+		assert.equal(popup.isConnected, false);
+	});
+});
 
 function ModalMenu({ blocked = false, searchable = false }: { blocked?: boolean; searchable?: boolean }) {
 	const [open, setOpen] = useState(true), [menu, setMenu] = useState(false), [edited, setEdited] = useState(true);

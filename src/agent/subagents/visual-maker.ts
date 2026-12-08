@@ -111,14 +111,17 @@ SVG requirements:
 - White background (<rect> or style), dark strokes, sans-serif labels at generous sizes.
 - One idea, fewest elements — sparse and large beats busy and tiny.
 - Draw only what the brief specifies; never invent data, values, or shapes to fill space.
+- On original diagrams, use formulas to show how quantities are calculated. Keep numeric labels only when the lesson
+  uses the value or the labels are needed to read the scale. Preserve meaningful labels on learner-supplied figures.
 - Plain, clean styling: at most one accent color. An explanatory diagram, not art.
 
 Your FINAL message: 1-2 sentences of notes for the teacher (what the figure shows, any caveats) —
 NEVER the SVG source itself. If you genuinely cannot make a correct picture of the brief, say exactly
 that in your final message and why.`;
 
-const IMAGE_INSTRUCTIONS = `ANNOTATING THE LEARNER'S IMAGE — this brief comes with one of the learner's own pictures. Your
-figure is that picture with marks on it, not a new drawing:
+const IMAGE_INSTRUCTIONS = `LEARNER SOURCE IMAGE. Use the supplied picture as the figure. For a snapshot-only
+brief, place only the original image at its natural size and use the image bounds for the SVG. Leave its pixels,
+colors, and labels as supplied. Use marks only when the brief asks for an annotation.
 
 - Place it EXACTLY ONCE, at its natural size, before your marks so they sit on top:
   <image href="${LEARNER_IMAGE_HREF}" x="…" y="…" width="W" height="H"/> — W×H is given with the image.
@@ -142,9 +145,9 @@ const PDF_INSTRUCTIONS = `FINDING THE FIGURE ON A PDF PAGE — the picture you w
   title, footer, logos, and unrelated text unless the brief needs them.
 - Look at the crop that comes back. If any of the figure is cut off, or the box holds too much, call
   crop_page again with a corrected box, always measured on the original page image.
-- The crop is the picture you annotate: place it at the W×H given with the crop. Cropping again replaces
-  it and discards any SVG you wrote, so settle the crop before you draw.
-- If the figure fills the page, skip crop_page and annotate the whole page.
+- The crop is the picture you display. Place it at the W×H given with the crop. Cropping again replaces
+  it and discards any SVG you wrote, so settle the crop before placing it.
+- If the figure fills the page, display the whole page.
 - If the figure the brief names is not on this page, write no SVG: finish with notes saying so and what
   the page shows instead.`;
 
@@ -159,7 +162,7 @@ export function createVisualTools(mode: { pdf?: boolean } = {}): Record<string, 
 						name: "crop_page",
 						description:
 							"Crop the PDF page to the figure. x, y, width and height are a box in the pixels of the page image you were shown " +
-							"(origin top-left). The crop is re-rendered sharp from the PDF and becomes the picture you annotate. " +
+							"(origin top-left). The crop is re-rendered from the PDF and becomes the picture you display. " +
 							"If you request multiple crops in one reply, only the last successful crop is shown and used. " +
 							"A successful crop discards any SVG written so far.",
 						parameters: Type.Object({
@@ -230,7 +233,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			: INSTRUCTIONS;
 	const prompt = [
 		pdf
-			? "Brief for ONE annotated figure from the learner's PDF (from the teacher, verbatim — it is everything you know):"
+			? "Brief for ONE original figure from the learner's PDF (from the teacher, verbatim):"
 			: learnerImage
 				? "Brief for ONE annotated image (from the teacher, verbatim — it is everything you know):"
 				: "Brief for ONE precise figure (from the teacher, verbatim — it is everything you know):",
@@ -454,7 +457,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 							toolText(
 								call.id,
 								call.name,
-								`Cropped: ${cropped.width}×${cropped.height} px — the crop follows in the next message. It is now the picture you annotate: place it with <image href="${LEARNER_IMAGE_HREF}" … width="${cropped.width}" height="${cropped.height}"/>.` +
+								`Cropped: ${cropped.width}×${cropped.height} px — the crop follows in the next message. It is now the picture you display. Place it with <image href="${LEARNER_IMAGE_HREF}" … width="${cropped.width}" height="${cropped.height}"/>.` +
 									(discarded ? " Your earlier SVG was discarded; write_svg again." : ""),
 							),
 						);

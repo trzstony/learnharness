@@ -1,3 +1,5 @@
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import { hasTeachingStack } from "../core/stacks.ts";
 import { abortExtraction, extractionStatuses } from "../agent/subagents/extraction.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
@@ -180,6 +182,7 @@ function finishChatRecordDeletion(chatId: string): number {
 		} catch (err) {
 			console.error(`[chat ${chatId}] could not remove animations:`, err);
 		}
+		stores.stackStore.delete(chatId);
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
@@ -232,4 +235,20 @@ export function sessionCoverage(chatId: string): SessionCoverage | null {
 		running: extractionStatuses().some((run) => run.kind === "chat" && run.chatId === chatId),
 		lastFoldedAt,
 	};
+}
+
+
+export function isRetiredSession(record: ChatRecord): boolean {
+	return record.kind === "practice" || (!hasTeachingStack(record) && (Boolean(record.tree) || record.messages.some(message => message.role === "custom" && message.customType === "plan-block")));
+}
+
+export async function removeRetiredSessions(): Promise<Set<string>> {
+	const retired = new Set<string>();
+	for (const summary of stores.chatStore.listChats()) {
+		const record = stores.chatStore.getChat(summary.id);
+		if (!record || !isRetiredSession(record)) continue;
+		retired.add(record.id);
+		await deleteChatSession(record.id, "preserve-graph");
+	}
+	return retired;
 }

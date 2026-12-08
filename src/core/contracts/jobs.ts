@@ -6,14 +6,16 @@
  * master. Pure types + protocol docs + tiny pure helpers; type-only imports
  * of "ai" (safe everywhere: server, client, tests). See docs/archive/vision.md.
  */
+import type { StackSource } from "../stacks.ts";
 import type { CallUsage } from "./chat.ts";
 import type { PluginBackgroundResult } from "../plugin-workers.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
+import type { TextSelector } from "../citations.ts";
 import { newHandoffMessage } from "../native-messages.ts";
 
 // ─── Async sub-agent jobs (docs/archive/vision.md §2.5; docs/archive/plan.md Wave 0 protocol) ────────────
 
-export type BuiltinJobKind = "research" | "demo" | "visual" | "pdf" | "animate";
+export type BuiltinJobKind = "research" | "demo" | "visual" | "pdf" | "animate" | "source-scout" | "stack-build";
 export type JobKind = BuiltinJobKind | "plugin";
 export function isBuiltinJobKind(kind: JobKind): kind is BuiltinJobKind {
 	return kind !== "plugin";
@@ -28,8 +30,19 @@ export interface PluginJobMetadata {
 	input?: unknown;
 	label?: string;
 }
-export type JobResult = ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult | PluginBackgroundResult;
+export type JobResult = ResearchResult | DemoResult | VisualResult | PdfResult | AnimateResult | StackWorkResult | PluginBackgroundResult;
 export type JobStatus = "running" | "done" | "error";
+
+/** Exact quote inside one visible PDF page or text document window. */
+export type MaterialDemoAnchor = { quote: string; selector?: TextSelector } & (
+	| { format: "pdf"; page: number; block: number }
+	| { format: "text"; block: number }
+);
+
+export interface StackWorkResult {
+	candidates?: StackSource[];
+	error?: string;
+}
 
 export interface JobRecord {
 	id: string;
@@ -39,6 +52,13 @@ export interface JobRecord {
 	toolCallId: string;
 	/** Dispatch-time arguments, saved before spawn. Older jobs resolve from history. */
 	input?: unknown;
+	/** Learner-requested visual, displayed under this tutor message from the job itself. */
+	selectionSourceMessageId?: string;
+	/** Learner-requested demo available when reopening this source in the material reader. */
+	selectionSourceMaterialId?: string;
+	materialDemoAnchor?: MaterialDemoAnchor;
+	/** The learner removed the artifact. Keep usage and request identity. */
+	materialDemoDeleted?: true;
 	/** Session-owned delivery, independent of the worker's terminal outcome.
 	 * A failure notice uses error text, never an invented result or learner abort.
 	 * Absent on legacy records: old terminal jobs must never be replayed. */
@@ -51,6 +71,8 @@ export interface JobRecord {
 	updatedAt: string;
 	/** The sub-agent's result (steer-artifact payload). */
 	result?: unknown;
+	/** Demo or figure brightness chosen while the result is visible in the lesson. */
+	figureInverted?: boolean;
 	error?: string;
 	/** Money channel (observability, 2026-09): accumulated token usage of
 	 * the sub-agent's run, written by the runner as steps complete. Cost is
@@ -58,6 +80,10 @@ export interface JobRecord {
 	 * until the runner's capture lands — renderers show "—", never zero. */
 	usage?: JobUsage;
 	plugin?: PluginJobMetadata;
+}
+
+export function isSelectionVisualJob(job: JobRecord): boolean {
+	return !!(job.selectionSourceMessageId || job.selectionSourceMaterialId);
 }
 
 /** Accumulated model usage for one worker run: token totals plus a call
@@ -226,7 +252,13 @@ export interface DemoToolInput {
 	title: string;
 	/** Precise brief: concept, parameters/interactions, visual style. */
 	brief: string;
+	/** Directions entered alongside a selection in the material reader. */
+	instructions?: string;
+	/** Material demo to revise. Set by the reader after checking ownership. */
+	revisionOf?: string;
 }
+
+export const MATERIAL_DEMO_INSTRUCTIONS_LIMIT = 4_000;
 
 export interface DemoResult {
 	title: string;
@@ -380,11 +412,24 @@ export function setSteerUiInverted(
 /** Anything the wake pipeline may queue and deliver — a native marker. */
 export type SteerMessage = LhMarkerMessage;
 
+export function readyVisualResult(job: JobRecord | null | undefined): VisualResult | undefined {
+	if (job?.kind !== "visual" || job.status !== "done") return;
+	const result = job.result as VisualResult | undefined;
+	if (typeof result?.svg === "string" && result.svg.length > 0) return result;
+}
+
+export function readyDemoResult(job: JobRecord | null | undefined): DemoResult | undefined {
+	if (job?.kind !== "demo" || job.status !== "done") return;
+	const result = job.result as DemoResult | undefined;
+	if (typeof result?.html === "string" && result.html.length > 0 && typeof result.title === "string") return result;
+}
+
 /** Whether a result is the failure shape (html/svg empty, failure brief). */
 export function isSubagentFailure(
 	kind: JobKind,
 	result: JobResult,
 ): boolean {
+	if (kind === "stack-build" || kind === "source-scout") return Boolean((result as StackWorkResult).error);
 	if (kind === "plugin") return (result as PluginBackgroundResult).outcome.status !== "succeeded";
 	if (kind === "research") {
 		const r = result as ResearchResult;
@@ -408,6 +453,12 @@ export function isSubagentFailure(
 
 /** The model-facing text of a steer: what the result IS, what to do with it. */
 function steerText(kind: JobKind, result: JobResult): string {
+	if (kind === "stack-build" || kind === "source-scout") {
+		const work = result as StackWorkResult;
+		if (work.error) return `Stack preparation failed: ${work.error}. Explain the failure briefly and wait.`;
+		return kind === "stack-build" ? "The stack is ready. Begin teaching over it."
+			: "Reference research finished. The app will choose the reference and prepare the stack.";
+	}
 	if (kind === "plugin") return (result as PluginBackgroundResult).text;
 	if (isSubagentFailure(kind, result)) {
 		if (kind === "research")
@@ -415,14 +466,14 @@ function steerText(kind: JobKind, result: JobResult): string {
 		if (kind === "demo")
 			return `The demo "${(result as DemoResult).title}" could not be built: ${
 				(result as DemoResult).notes ?? "unknown reason"
-			}. Fall back to explaining in prose; if the brief was the problem, re-call demo with a tighter one.`;
+			}. Stay on this point. Use a formula, compact table, or short list, or retry with a tighter brief if that addresses the failure.`;
 		if (kind === "pdf")
 			return `${(result as PdfResult).brief}\n\nContinue with what you can establish from the session and flag the gap to the learner.`;
 		if (kind === "animate")
 			return `The animation "${(result as AnimateResult).title}" could not be made: ${
 				(result as AnimateResult).notes ?? "unknown reason"
-			}. Fall back to prose or a static figure; if the brief was the problem, re-call animate with a tighter one.`;
-		return `The figure could not be made: ${(result as VisualResult).notes ?? "unknown reason"}. Fall back to prose or mermaid, or re-call visual with a tighter brief.`;
+			}. Continue in prose or use demo for an interactive exploration.`;
+		return `The figure could not be made: ${(result as VisualResult).notes ?? "unknown reason"}. Teach only what you can establish without the figure. Retry if you can locate the original.`;
 	}
 	if (kind === "research")
 		return `Research complete — the researcher's full brief follows. Weave it into the lesson and cite its sources when you use its findings:\n\n${(result as ResearchResult).brief}`;
@@ -435,11 +486,11 @@ function steerText(kind: JobKind, result: JobResult): string {
 	if (kind === "demo")
 		return `The demo "${(result as DemoResult).title}" is built, headlessly tested, and rendered in the lesson. Builder notes: ${
 			(result as DemoResult).notes ?? "(none)"
-		}.\nTeach with it — reference its controls by name and point the learner at what to try.`;
+		}.\nIf this is the automatic delivery turn, end quietly unless the Stack overview has more slides to prepare. In that case, leave this demo on its slide and prepare the remaining overview slides. Save any explanation of the demo or question for when the learner returns.`;
 	if ((result as VisualResult).image)
-		return `The annotated image is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
+		return `The source figure is captured and rendered in the lesson. Maker notes: ${
 			(result as VisualResult).notes ?? "(none)"
-		}.\nReference its marks as you teach.`;
+		}.\nRefer to the visible figure when explaining this point.`;
 	return `The figure is drawn, verified by inspection, and rendered in the lesson. Maker notes: ${
 		(result as VisualResult).notes ?? "(none)"
 	}.\nReference its elements as you teach.`;
@@ -504,13 +555,14 @@ export function buildJobFailureSteer(
 /** What the teacher reads: one line telling it the result is not coming,
  * how to acknowledge, and that re-dispatching is allowed. */
 function abortText(kind: JobKind): string {
+	if (kind === "stack-build" || kind === "source-scout") return "Stack preparation was stopped by the learner.";
 	if (kind === "plugin") return "The learner aborted the background job before computation completed. Acknowledge it briefly and continue without waiting for a result.";
 	if (kind === "research")
 		return "Research aborted — the learner aborted the research job, so no brief is coming. Acknowledge it in one line and continue teaching without it (or offer to re-dispatch it).";
 	if (kind === "demo")
-		return "The demo job was aborted by the learner — no demo is coming. Acknowledge it in one line and teach the topic in prose instead (a re-dispatch is fine if the learner wants it).";
+		return "The learner stopped the demo. Acknowledge it in one line and finish this point with a formula, compact table, or short list. Rebuild it if the learner asks.";
 	if (kind === "animate")
-		return "The animation job was aborted by the learner — no animation is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).";
+		return "The learner stopped the animation job. Acknowledge it in one line and continue teaching.";
 	if (kind === "pdf")
 		return "The PDF reading job was aborted by the learner — no brief is coming. Acknowledge it in one line and continue without it (a re-dispatch is fine if the learner wants it).";
 	return "The figure job was aborted by the learner — no figure is coming. Acknowledge it in one line and teach without it (a re-dispatch is fine if the learner wants it).";
@@ -526,8 +578,8 @@ function abortText(kind: JobKind): string {
 // (core/contracts/chat.ts — single source); the UI renders the quiet
 // system line off the customType. Nothing human-looking is persisted, ever.
 
-export function buildProbeHandoffSteer(chatId: string): SteerMessage {
-	return newHandoffMessage(chatId);
+export function buildProbeHandoffSteer(chatId: string, stack = false): SteerMessage {
+	return newHandoffMessage(chatId, stack);
 }
 
 /** True when the transcript already carries this steer — idempotent

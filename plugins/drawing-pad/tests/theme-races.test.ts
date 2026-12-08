@@ -138,13 +138,12 @@ it("a genuine reopen preserves unfinished original work and newer edits protecte
     assert.equal(f.sheets.pending(f.state), true);
   } finally { await f.dispose(); }
 });
-it("DP-IR-1: a mode change during practice pose synchronization waits for the current raster at capture, then freezes that attempt", async () => {
-  const f = await fixture(), pose = deferred<{ sessionId: string; poses: string[] }>(), exporting = deferred<void>();
+it("submission waits for the current raster and freezes it for the attempt", async () => {
+  const f = await fixture("teaching"), exporting = deferred<void>();
   try {
-    f.setPoseRead(() => pose.promise); f.probe.exportWait = exporting.promise;
-    const sending = f.submit(); await settle(); assert.equal(f.probe.exports.length, 0);
+    f.probe.exportWait = exporting.promise;
     await f.theme("light", "light"); assert.equal(f.probe.renders.length, 1);
-    pose.resolve({ sessionId: "s", poses: [] }); await settle();
+    const sending = f.submit(); await settle();
     assert.equal(f.probe.exports.length, 0, "export must not capture the old dark palette while the light raster is pending");
     f.probe.renders[0]!.resolve({ background: "light-original", backgroundColor: "#ffffff" }); await settle();
     const captured = f.probe.exports[0]!; assert.ok(captured);
@@ -152,7 +151,7 @@ it("DP-IR-1: a mode change during practice pose synchronization waits for the cu
     await f.theme("new-dark", "dark"); f.probe.renders[1]!.resolve({ background: "new-dark-original", backgroundColor: "#202020" }); await settle();
     assert.equal(captured.draft.background, "light-original"); assert.equal(captured.color, "#000000", "later palette edits cannot mutate the attempt snapshot");
     exporting.resolve(); await sending;
-  } finally { pose.resolve({ sessionId: "s", poses: [] }); exporting.resolve(); await f.dispose(); }
+  } finally { exporting.resolve(); await f.dispose(); }
 });
 it("DP-IR-2: a fresh new-problem sheet pairs its current background and ink despite an obsolete repaint pending and failing", async () => {
   const f = await fixture();

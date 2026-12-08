@@ -41,6 +41,8 @@ export interface SlideMessage extends PhaseMessage {
 export interface TeachSlides {
 	/** Number of slides (0 before teaching begins). */
 	count: number;
+	/** Index of the last Stack overview slide generated so far. */
+	lastOverviewSlide?: number;
 	/** Slide of each part: parts[messageIndex][partIndex]; -1 = not on stage. */
 	parts: number[][];
 	/** Slide of each message as a whole row (user rows, steer cards, marker
@@ -76,7 +78,39 @@ function isInert(part: SlideMessage["parts"][number]): boolean {
 	return part.type === "step-start";
 }
 
-export function teachSlides(messages: readonly SlideMessage[]): TeachSlides {
+function stackSlides(messages: readonly SlideMessage[]): TeachSlides {
+	const parts: number[][] = messages.map(message => message.parts.map(() => -1));
+	const rows: number[] = messages.map(() => -1);
+	const callSlide = new Map<string, number>();
+	let slide = -1;
+	let lastOverviewSlide: number | undefined;
+	messages.forEach((message, mi) => {
+		if (message.role === "user") {
+			const call = steerToolCallId(message);
+			if (call && callSlide.has(call)) {
+				rows[mi] = callSlide.get(call)!;
+				return;
+			}
+			const kind = (message.metadata as { subagentResult?: { kind?: unknown } } | undefined)?.subagentResult?.kind;
+			if (slide >= 0 && !isMarkerRow(message) && kind !== "visual" && kind !== "demo") slide++;
+			rows[mi] = slide;
+			return;
+		}
+		message.parts.forEach((part, pi) => {
+			if (part.state === "output-available") {
+				if (part.type === "tool-present_node") lastOverviewSlide = ++slide;
+				if (part.type === "tool-stack_recap") slide++;
+			}
+			parts[mi]![pi] = slide;
+			if (slide >= 0 && part.toolCallId) callSlide.set(part.toolCallId, slide);
+		});
+		rows[mi] = parts[mi]!.find(value => value >= 0) ?? -1;
+	});
+	return { count: slide + 1, parts, messages: rows, lastOverviewSlide };
+}
+
+export function teachSlides(messages: readonly SlideMessage[], hasStack = false): TeachSlides {
+	if (hasStack) return stackSlides(messages);
 	const phases = phaseTimeline(messages);
 	const parts: number[][] = messages.map((m) => m.parts.map(() => -1));
 	const rows: number[] = messages.map(() => -1);

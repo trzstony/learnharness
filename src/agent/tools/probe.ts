@@ -10,6 +10,7 @@ export interface ProbeDoneContext {
 	chatId: string;
 	/** The storage port (open-question + already-concluded checks). */
 	chatStore: ChatStore;
+	requiresIntention?: boolean;
 	/** Queue the handoff steer (the wake pipeline — src/server/jobs.ts).
 	 *  Injected so this module never imports the server seam. */
 	deliver: (steer: SteerMessage) => void;
@@ -31,7 +32,7 @@ function probeConcluded(messages: readonly LhMessage[]): boolean {
  *
  *   ok:false + error — a question is still open ("resolve it first"), or
  *     the probe is already concluded. The refusal returns to the prober as
- *     a tool result; it fixes course and retries (the return-to-agent
+ *     a tool result; it fixes stack and retries (the return-to-agent
  *     doctrine, same as nodeId validation).
  *   ok:true — the assessment is recorded, and the HANDOFF is queued: a
  *     steer through the wake pipeline that fires the teacher's first turn
@@ -54,8 +55,8 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 			description:
 				"Conclude the probing phase and hand off to the teaching phase. Call this ONCE, when the learner's " +
 				"goal is clear and the evidence about their understanding is sufficient to choose a starting point and " +
-				"plan a path. A topic request alone isn't that evidence. The input IS the learner assessment: for the " +
-				"strands the lesson depends on, report what the learner can reason from, how they connect the ideas, " +
+				"plan a path. A topic request alone isn't that evidence. The input IS the learner assessment: include the " +
+				"learner's own questions verbatim, and for the strands the lesson depends on, report what the learner can reason from, how they connect the ideas, " +
 				"where their reasoning ran out, and what still needs checking. Report bounds supported by the evidence; " +
 				"don't force a miss once the learner has demonstrated what the lesson needs. The assessment streams to the learner live and " +
 				"becomes the handoff artifact the teacher plans from. Refused while a question is still open, and after " +
@@ -66,6 +67,9 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 			execute: serverExecute("probe_done", probeDoneInputSchema, async (input) => {
 				const record = ctx.chatStore.getChat(ctx.chatId);
 				if (!record) return { ok: false, error: `Chat not found: ${ctx.chatId}` };
+				if (ctx.requiresIntention && (!input.intention?.question.trim() || !input.intention?.outcome.trim())) {
+					return { ok: false, error: "Capture both parts of the learner’s intention before completing the probe." };
+				}
 
 				if (hasUnresolvedQuestion(record.messages)) {
 					return {
@@ -79,7 +83,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 					return { ok: false, error: "The probe is already concluded — probe_done fires exactly once." };
 				}
 				try {
-					ctx.deliver(buildProbeHandoffSteer(ctx.chatId));
+					ctx.deliver(buildProbeHandoffSteer(ctx.chatId, Boolean(record.stackMode)));
 				} catch (err) {
 					console.error(`[chat ${ctx.chatId}] probe handoff queueing failed:`, err);
 					// The handoff is recoverable-by-design (the next client message
@@ -91,7 +95,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				// sees an echo); details = {ok:true} for the record/UI — the
 				// probe-done card reads the call's input, which it always preferred.
 				return {
-					text: PROBE_DONE_ACK_TEXT,
+					text: record.stackMode ? "Assessment recorded. End this turn to hand off to the stack teacher." : PROBE_DONE_ACK_TEXT,
 					details: { ok: true },
 				};
 			}),

@@ -8,7 +8,7 @@ import { crc32 } from "node:zlib";
 
 export const AUTHORING_DOCS = [
 	"plugin-authoring.md", "plugin-architecture.md", "plugin-question-contract.md",
-	"plugin-problem-contract.md", "plugin-session-extension-contract.md", "plugin-tree-contract.md",
+	"plugin-session-extension-contract.md", "plugin-tree-contract.md",
 	"plugin-view-context.md", "dialog-overlay-contract.md", "plugin-examples.md",
 ];
 export const AUTHORING_EXAMPLES = ["hello-plugin", "managed-agent", "teaching-extension"];

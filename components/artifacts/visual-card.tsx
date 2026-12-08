@@ -2,6 +2,7 @@
 
 import { useContext, useState } from "react";
 import { ChatActionsContext } from "@/components/chat";
+import { JobsContext } from "@/components/jobs-context";
 import { DownloadIcon, MaximizeIcon } from "lucide-react";
 import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { Toggle } from "@/components/settings/controls";
@@ -15,8 +16,8 @@ import { useImageSnapshot } from "./use-image-snapshot";
 /**
  * Visual artifact card (W6 → ack protocol): the tool part's output is the
  * dispatch ack, so the tool-call box is the DispatchCard (live status via
- * the chat view's jobs feed). The SVG itself renders from the steer message
- * (sub-agent result delivery) via VisualOutputCard.
+ * the chat view's jobs feed). The transcript renders the SVG as soon as
+ * the job finishes, then adopts the delivered steer for the same card.
  *
  * Both display modes use an SVG image document: generated markup and its
  * styles never join the app's DOM. Downloads still contain the original SVG.
@@ -41,7 +42,6 @@ export function VisualCard({ part }: ArtifactPartProps) {
 	return <DispatchCard toolCallId={part.toolCallId} kind="visual" />;
 }
 
-/** The figure itself — exported: the steer card renders the delivered artifact. */
 export function VisualOutputCard({
 	output,
 	messageId,
@@ -55,17 +55,15 @@ export function VisualOutputCard({
 	const snapshot = useImageSnapshot(result?.image?.snapshotId);
 	const svg = result?.image && snapshot.image ? embedLearnerImage(result.svg, snapshot.image) : result?.svg ?? "";
 	const overlay = useSessionMermaid();
-	const actions = useContext(ChatActionsContext);
-	// Brightness inversion (owner, 2026-10-07): the switch state PERSISTS on
-	// the steer record (details.ui.inverted) — seeded here, written through
-	// the silent artifact-ui route on toggle; without a chat page (tests,
-	// previews) it stays local-only. The toggled state also feeds the
-	// fullscreen overlay (openFigure).
-	const [inverted, setInverted] = useState(initialInverted);
+	const chatId = useContext(ChatActionsContext)?.chatId;
+	const jobs = useContext(JobsContext);
+	const figureJob = jobs.find(job => job.kind === "visual" && messageId === `steer_${job.id}`);
+	const [brightnessOverride, setBrightnessOverride] = useState<boolean>();
+	const inverted = brightnessOverride ?? figureJob?.figureInverted ?? initialInverted;
 	const toggleInverted = (next: boolean) => {
-		setInverted(next);
-		if (!actions?.chatId || !messageId) return;
-		void fetch(`/api/chats/${actions.chatId}/artifact-ui`, {
+		setBrightnessOverride(next);
+		if (!chatId || !messageId) return;
+		void fetch(`/api/chats/${chatId}/artifact-ui`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ input: { messageId, inverted: next } }),

@@ -20,7 +20,7 @@ const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in Rich code blocks instruction tests"); };
 after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
 const { createPluginHost } = await import("../src/server/plugin-host.ts");
-const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 
 test("actual Rich code blocks backend appends enabled-family instructions to every lesson role, including probing", async t => {
   const directory = path.join(root, "plugins");
@@ -47,7 +47,6 @@ test("actual Rich code blocks backend appends enabled-family instructions to eve
   const builders = {
     prober: (opts: AgentBuildOptions) => createProberAgent({ chatId: opts.chatId } as never, opts),
     teacher: (opts: AgentBuildOptions) => createTeacherAgent(undefined, opts),
-    practice: (opts: AgentBuildOptions) => createPracticeAgent({ chatId: opts.chatId, chatStore: { getChat: () => null } } as never, opts),
   };
   function assertPrompts(enabled: readonly Family[]) {
     for (const [role, build] of Object.entries(builders)) {

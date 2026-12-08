@@ -10,7 +10,6 @@
 - [PluginNativeQuestionViewDraft](#pluginnativequestionviewdraft)
 - [PluginSessionViewContext](#pluginsessionviewcontext)
 - [PluginSessionViewInput](#pluginsessionviewinput)
-- [ProblemInput](#probleminput) — supporting declaration
 - [QuestionInput](#questioninput) — supporting declaration
 - [Target](#target) — supporting declaration
 
@@ -163,7 +162,7 @@ Public SDK type, exported as `PluginSessionViewContext`. Import with `import typ
 ```ts
 export interface PluginSessionViewContext {
     readonly sessionId: string;
-    readonly kind: "teaching" | "practice";
+    readonly kind: "teaching";
     readonly title: string;
     readonly messages: readonly Immutable<LhMessage>[];
     readonly transcript: readonly Immutable<LhViewMessage>[];
@@ -171,7 +170,7 @@ export interface PluginSessionViewContext {
     readonly reconciliation: "ready" | "syncing" | "failed";
     readonly busy: boolean;
     readonly compacting: boolean;
-    readonly phase: Phase3 | "practice";
+    readonly phase: Phase3;
     readonly contextTokens: number | null;
     readonly queuedSteers: readonly {
         readonly id: string;
@@ -213,7 +212,7 @@ readonly sessionId: string;
 ### PluginSessionViewContext kind
 
 ```ts
-readonly kind: "teaching" | "practice";
+readonly kind: "teaching";
 ```
 
 ### PluginSessionViewContext title
@@ -265,7 +264,7 @@ readonly compacting: boolean;
 ### PluginSessionViewContext phase
 
 ```ts
-readonly phase: Phase3 | "practice";
+readonly phase: Phase3;
 ```
 
 ### PluginSessionViewContext contextTokens
@@ -313,11 +312,6 @@ export type PluginSessionViewInput = Target<"text"> | (Target<"answer"> & {
     readonly revealed: boolean;
     readonly available: boolean;
     readonly draft: PluginNativeQuestionViewDraft;
-}) | (Target<"thinking"> & {
-    readonly expanded: boolean;
-    readonly draft: {
-        readonly thinking: string;
-    };
 }) | (Target<"plugin-question-answer"> & {
     readonly input: QuestionInput;
     readonly expanded: boolean;
@@ -328,14 +322,6 @@ export type PluginSessionViewInput = Target<"text"> | (Target<"answer"> & {
         readonly thinking: string;
         readonly readingThinking: string;
     };
-}) | (Target<"plugin-problem-submission"> & {
-    readonly input: ProblemInput;
-    readonly expanded: boolean;
-    readonly available: boolean;
-    readonly draft: {
-        readonly submission: EditorState;
-        readonly thinking: string;
-    };
 }) | {
     readonly type: "unavailable";
     readonly occurrence?: PluginSubmissionOccurrence;
@@ -344,31 +330,22 @@ export type PluginSessionViewInput = Target<"text"> | (Target<"answer"> & {
 };
 ```
 
-**Related types:** [EditorState](plugin-view-context.md#editorstate), [PluginNativeQuestionViewDraft](plugin-view-context.md#pluginnativequestionviewdraft), [PluginSubmissionOccurrence](plugin-submissions.md#pluginsubmissionoccurrence), [ProblemInput](plugin-view-context.md#probleminput), [QuestionInput](plugin-view-context.md#questioninput), [Target](plugin-view-context.md#target).
+**Related types:** [EditorState](plugin-view-context.md#editorstate), [PluginNativeQuestionViewDraft](plugin-view-context.md#pluginnativequestionviewdraft), [PluginSubmissionOccurrence](plugin-submissions.md#pluginsubmissionoccurrence), [QuestionInput](plugin-view-context.md#questioninput), [Target](plugin-view-context.md#target).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [expanded](#pluginsessionviewinput-expanded) — 5 signatures/variants
+- [expanded](#pluginsessionviewinput-expanded) — 3 signatures/variants
 - [revealed](#pluginsessionviewinput-revealed) — 3 signatures/variants
-- [available](#pluginsessionviewinput-available) — 3 signatures/variants
-- [draft](#pluginsessionviewinput-draft) — 4 signatures/variants
-- [draft.thinking](#pluginsessionviewinput-draftthinking) — 3 signatures/variants
-- [input](#pluginsessionviewinput-input) — 2 signatures/variants
+- [available](#pluginsessionviewinput-available) — 2 signatures/variants
+- [draft](#pluginsessionviewinput-draft) — 2 signatures/variants
+- [input](#pluginsessionviewinput-input)
 - [draft.answer](#pluginsessionviewinput-draftanswer)
+- [draft.thinking](#pluginsessionviewinput-draftthinking)
 - [draft.readingThinking](#pluginsessionviewinput-draftreadingthinking)
-- [draft.submission](#pluginsessionviewinput-draftsubmission)
 - [type](#pluginsessionviewinput-type)
 - [occurrence](#pluginsessionviewinput-occurrence)
 
 ### PluginSessionViewInput expanded
-
-```ts
-readonly expanded: boolean;
-```
-
-```ts
-readonly expanded: boolean;
-```
 
 ```ts
 readonly expanded: boolean;
@@ -406,20 +383,10 @@ readonly available: boolean;
 readonly available: boolean;
 ```
 
-```ts
-readonly available: boolean;
-```
-
 ### PluginSessionViewInput draft
 
 ```ts
 readonly draft: PluginNativeQuestionViewDraft;
-```
-
-```ts
-readonly draft: {
-    readonly thinking: string;
-};
 ```
 
 ```ts
@@ -430,35 +397,10 @@ readonly draft: {
 };
 ```
 
-```ts
-readonly draft: {
-    readonly submission: EditorState;
-    readonly thinking: string;
-};
-```
-
-### PluginSessionViewInput draft.thinking
-
-```ts
-readonly thinking: string;
-```
-
-```ts
-readonly thinking: string;
-```
-
-```ts
-readonly thinking: string;
-```
-
 ### PluginSessionViewInput input
 
 ```ts
 readonly input: QuestionInput;
-```
-
-```ts
-readonly input: ProblemInput;
 ```
 
 ### PluginSessionViewInput draft.answer
@@ -467,16 +409,16 @@ readonly input: ProblemInput;
 readonly answer: EditorState;
 ```
 
+### PluginSessionViewInput draft.thinking
+
+```ts
+readonly thinking: string;
+```
+
 ### PluginSessionViewInput draft.readingThinking
 
 ```ts
 readonly readingThinking: string;
-```
-
-### PluginSessionViewInput draft.submission
-
-```ts
-readonly submission: EditorState;
 ```
 
 ### PluginSessionViewInput type
@@ -489,28 +431,6 @@ readonly type: "unavailable";
 
 ```ts
 readonly occurrence?: PluginSubmissionOccurrence;
-```
-
-## ProblemInput
-
-Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
-
-```ts
-type ProblemInput = Readonly<Omit<PluginProblemInput<ImmutableJson>, "target">> & {
-    readonly target?: readonly string[];
-};
-```
-
-**Related types:** [ImmutableJson](plugin-view-context.md#immutablejson), [PluginProblemInput](plugin-problems.md#pluginprobleminput).
-
-**Member index** (including nested object members; inherited members are defined in the linked base types):
-
-- [target](#probleminput-target)
-
-### ProblemInput target
-
-```ts
-readonly target?: readonly string[];
 ```
 
 ## QuestionInput

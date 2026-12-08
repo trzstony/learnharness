@@ -55,7 +55,6 @@ const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts
 const { createShowImageTool } = await import("../src/agent/tools/show-image.ts");
 const { loadLearnerImage } = await import("../src/agent/tools/learner-image.ts");
 const { createProberTools, createTeacherTools } = await import("../src/agent/tools.ts");
-const { practiceTools } = await import("../src/agent/tools/practice.ts");
 const { parseAgentSettingsBody } = await import("../src/server/settings-body.ts");
 const { sanitizeUserSettings } = await import("../src/core/settings.ts");
 const { expandFolder } = await import("../src/server/file-access.ts");
@@ -211,13 +210,13 @@ describe("live policy and all learner-source surfaces", () => {
 		policy = { restricted: false, folders: [b] };
 		assert.match(await text(readTool, { path: notesA }), /marker A/);
 	});
-	it("prober, teacher, practice, model-bound read, PDF and images all share the gate", async () => {
+	it("prober, teacher, model-bound read, PDF and images all share the gate", async () => {
 		policy = { restricted: true, folders: [a] };
 		let snapshots = 0;
 		let jobs = 0;
 		const ctx = { chatId: "synthetic", chatStore: { getChat: () => null, saveImageSnapshot: () => { snapshots++; } } as unknown as ChatStore,
 			jobStore: { findJobByToolCallId: () => undefined, createJob: () => { jobs++; throw new Error("must not create a refused job"); } } as unknown as JobStore, spawn: () => {}, deliver: () => {} };
-		for (const tools of [createProberTools(ctx), createTeacherTools(ctx), practiceTools({ ...ctx, jobs: ctx })]) {
+		for (const tools of [createProberTools(ctx), createTeacherTools(ctx)]) {
 			await assert.rejects(tools.read!.execute!("x", { path: path.join(outside, "secret.txt") }), boundary);
 			await assert.rejects(tools.ls!.execute!("x", { path: outside }), boundary);
 			await assert.rejects(tools.find!.execute!("x", { path: outside, pattern: "*" }), boundary);
@@ -311,7 +310,7 @@ describe("settings parsing and UI", () => {
 		assert.deepEqual(composeFileRestriction(on, false).fileAccess, { restricted: false, folders: ["~/Study"] });
 	});
 	it("SSR makes OFF, empty ON, editable folders and fail-closed errors explicit", () => {
-		const render = (agent?: Parameters<typeof AgentSection>[0]["agent"], fileAccessError?: string) => renderToStaticMarkup(React.createElement(AgentSection, { agent, fileAccessError, models: undefined, graph: undefined, compaction: undefined, onSectionChange: () => true, onModelsChange: () => {}, onCompactionChange: () => true }));
+		const render = (agent?: Parameters<typeof AgentSection>[0]["agent"], fileAccessError?: string) => renderToStaticMarkup(React.createElement(AgentSection, { agent, fileAccessError, models: undefined, compaction: undefined, onSectionChange: () => true, onModelsChange: () => {}, onCompactionChange: () => true }));
 		const off = render();
 		assert.match(off, /Broad local source access/);
 		assert.match(off, /aria-checked="false"[^>]*aria-label="Restrict to listed folders"/);

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { after, afterEach, test } from "node:test";
 import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -75,7 +76,7 @@ after(() => fs.rmSync(directory, { recursive: true, force: true }));
 for (const [kind, input] of Object.entries({
 	research: { question: "Saved research question", context: "Saved context" },
 	demo: { title: "Fixture", brief: "Saved demo brief" },
-	visual: { brief: "Saved figure brief" },
+	visual: { brief: "Saved figure brief", pdf: { path: fileURLToPath(new URL("./fixtures/sample-3page.pdf", import.meta.url)), page: 1 } },
 	pdf: { path: "fixture.pdf", question: "Saved PDF question" },
 })) test(`${kind}: dispatch saves input before spawn and does not overwrite it on repeated dispatch`, async () => {
 	const owner = chat();

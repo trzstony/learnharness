@@ -35,6 +35,7 @@ import { SessionModel } from "../components/session-core.ts";
 import { buildSubagentSteer } from "../src/core/contracts.ts";
 import { abortTurn, runningTurn, settledTurnResponse } from "../src/server/turn-runs.ts";
 import { chatStore } from "../src/store/chats.ts";
+import { stackStore } from "../src/store/stacks.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { buildAnswer, dismissedAnswer, normalizeOptions, resolveCorrect, type QuestionData } from "../src/core/question-core.ts";
 import { danglingQuestionOf, endsInDismissal, needsContinuation, newAnswerResult, newUserMessage } from "../src/core/native-messages.ts";
@@ -610,16 +611,15 @@ describe("teacher chat flow (scripted model)", () => {
 			executions: new Map(),
 			inFlight: true,
 			streamingIds: new Set(["a_empty"]),
-		} as never;
-		// streaming: the message's ARRIVAL renders — one empty reasoning part
-		// (chat.tsx Reasoning isStreamings the last part: same spinner +
-		// shimmer as the placeholder it replaces — seamless handoff).
+			activeMessageId: "a_empty",
+		};
+		// One empty reasoning part replaces the pre-stream indicator.
 		const view = projectView([{ id: "u0", role: "user", content: "hi", timestamp: 1 } as never, emptyArrived], live);
 		const parts = view[1]!.parts.filter((p) => p.type !== "step-start");
 		assert.deepEqual(parts.map((p) => p.type), ["reasoning"], "empty streaming message = the thinking row");
+		assert.equal(parts[0]!.state, "streaming");
 		assert.equal(parts[0]!.text, "", "empty until the first token lands");
-		// settled (no live window): presentation-only, hidden as always.
-		const settled = projectView([{ id: "u0", role: "user", content: "hi", timestamp: 1 } as never, emptyArrived]);
+		const settled = projectView([{ id: "u0", role: "user", content: "hi", timestamp: 1 } as never, emptyArrived], { ...live, activeMessageId: null });
 		assert.equal(settled.length, 1, "a settled empty message renders nothing");
 	});
 
@@ -877,10 +877,18 @@ describe("canonical persistence failures", () => {
 		} finally { chatStore.saveMessages = save; }
 	});
 
-	it("reports a failed reply save before DONE while keeping the accepted answer durable", async () => {
+	it("reports a failed reply save before DONE while keeping the accepted answer durable", async (t) => {
 		const { engine } = scriptedTeacher(defaultLesson);
-		const chat = createConfiguredChat("Test: failed reply persistence");
+		const chat = chatStore.createChat("Test: failed reply persistence", undefined, true);
 		createdChats.push(chat.id);
+		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		const passage = "Mercury is the innermost planet.";
+		stackStore.create(chat.id, [{ source: { id: "book", title: "Planets", kind: "text" }, bytes: Buffer.from(passage) }]);
+		t.after(() => stackStore.delete(chat.id));
+		assert.ok(stackStore.publish(chat.id, {
+			version: 1, layers: [{ index: 0, name: "Overview", story: "" }], links: [], auditFlags: [], orphanPassages: [],
+			nodes: [{ id: QUIZ_INPUT.nodeId, title: "Planet order", topic: "Planets", summary: passage, layer: 0, parent: null, passages: ["p"] }],
+		}, [{ id: "p", sourceId: "book", locator: { headings: [] }, text: passage }]));
 		await drainTurn(post(chat.id, { type: "text", text: "quiz me" }), agentFactory(engine));
 		const save = chatStore.saveMessages;
 		let writes = 0;
@@ -903,7 +911,9 @@ describe("canonical persistence failures", () => {
 			assert.equal(eventsOf(await late.text()).find(e => e.type === "error")?.errorText, "The reply could not be saved.");
 			// An already-open idle view can miss both the start and the wire
 			// error, then learn of settlement only via a record synchronization.
-			const snapshot = await (await recordRoute.GET(new Request("http://test/record"), { params: Promise.resolve({ id: chat.id }) })).json();
+			const record = await recordRoute.GET(new Request("http://test/record"), { params: Promise.resolve({ id: chat.id }) });
+			assert.equal(record.status, 200);
+			const snapshot = await record.json();
 			assert.equal(needsContinuation(snapshot.messages), true, "the durable answer alone looks like an owed continuation");
 			let automaticPosts = 0;
 			const missedView = new SessionModel({ chatId: chat.id, initialMessages: [], fetch: async () => {

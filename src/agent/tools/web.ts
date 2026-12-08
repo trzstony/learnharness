@@ -71,7 +71,7 @@ async function fetchViaJina(url: string): Promise<string | null> {
 	}
 }
 
-function htmlToMarkdown(html: string): { title: string; content: string } | null {
+export function htmlToMarkdown(html: string): { title: string; content: string } | null {
 	const { document } = parseHTML(html);
 	const article = new Readability(document as unknown as Document).parse();
 	if (!article?.content) return null;

@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { createSideQuestionActions, SideThreadBody, sideThreadPlaceholder, type SideThreadHandlers } from "../components/side-thread.tsx";
 import type { SideThreadState } from "../components/use-side-thread.ts";
+import { youtubeClipUrls, youtubeLink } from "../src/core/youtube.ts";
 
 const state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [
 	{ id: "question", role: "user", text: "Why?", quotes: ["Selected words"], at: "2026-11-05T00:00:01Z" },
@@ -14,6 +15,19 @@ const handlers = { onAsk: async () => true, onStop() {}, onExpand() {}, onFloat(
 const render = (s = state, dictation?: SideThreadHandlers["dictation"], onCurrentStep?: () => void) => parseHTML(`<html><body>${renderToStaticMarkup(<SideThreadBody state={s} dictation={dictation} onCurrentStep={onCurrentStep} {...handlers} />)}</body></html>`).document;
 
 describe("floating/docked raw side conversation", () => {
+	it("offers the YouTube search in Ask and gives a saved result a timestamped player", () => {
+		const clip = { title: "Tangent lines", videoId: "M7lc1UVf-VE", startSeconds: 123, segment: "Approach the tangent" };
+		const doc = render({ ...state, messages: [...state.messages, { id: "clip", role: "assistant", text: "clip", at: "", youtubeClip: clip }] });
+		assert.ok(doc.querySelector('[aria-label="Find YouTube explanation"]')?.hasAttribute("disabled"));
+		assert.match(doc.querySelector('[aria-label="YouTube explanation"]')?.textContent ?? "", /Tangent lines.*Play YouTube from 2:03/);
+		assert.equal(doc.querySelector('[aria-label="YouTube explanation"] a')?.getAttribute("href"), "https://www.youtube.com/watch?v=M7lc1UVf-VE&t=123s");
+		assert.equal(doc.querySelector("iframe"), null, "the remote player loads on explicit playback");
+		assert.equal(new URL(youtubeClipUrls(clip)!.embed).searchParams.get("start"), "123");
+		assert.deepEqual(youtubeLink("https://youtu.be/M7lc1UVf-VE?t=2m3s"), { videoId: clip.videoId, startSeconds: 123 });
+		assert.equal(youtubeLink("https://www.youtube.com.example/watch?v=M7lc1UVf-VE&t=123"), undefined);
+		assert.equal(youtubeClipUrls({ ...clip, videoId: "<iframe>" }), undefined);
+	});
+
 	it("shows raw questions and replies, with no summary, tutor toggle, or delete action", () => {
 		const doc = render();
 		assert.equal(doc.querySelector('[data-testid="side-learner-message"]')!.textContent, "Selected wordsWhy?");

@@ -246,9 +246,15 @@ export function globToRegex(glob: string): RegExp {
 		const c = glob[i]!;
 		if (c === "*") {
 			if (glob[i + 1] === "*") {
-				re += "[\\s\\S]*";
 				i++;
-				if (glob[i + 1] === "/") i++; // '**/' also eats the slash
+				if (glob[i + 1] === "/") {
+					// Zero directories, or a prefix ending at a directory boundary.
+					// A bare .* would also match "mynotes" for "**/notes".
+					re += "(?:[\\s\\S]*/)?";
+					i++;
+				} else {
+					re += "[\\s\\S]*";
+				}
 			} else {
 				re += "[^/]*";
 			}
@@ -297,7 +303,7 @@ export async function walkFiles(
 	root: string,
 	visit: (filePath: string) => boolean | Promise<boolean>,
 	signal?: AbortSignal,
-	options: { policy?: ResolvedFileAccessPolicy; deadline?: number } = {},
+	options: { policy?: ResolvedFileAccessPolicy; deadline?: number; includeHidden?: boolean } = {},
 ): Promise<{ timedOut: boolean; aborted: boolean }> {
 	const deadline = options.deadline ?? Date.now() + WALK_TIMEOUT_MS;
 	let timedOut = false;
@@ -332,6 +338,7 @@ export async function walkFiles(
 				aborted = true;
 				return true;
 			}
+			if (options.includeHidden === false && entry.name.startsWith(".")) continue;
 			const full = path.join(dir, entry.name);
 			if (entry.isDirectory()) {
 				if (EXCLUDED_DIR_NAMES.has(entry.name) || denied(full)) continue;

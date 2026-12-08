@@ -156,9 +156,9 @@ describe("DispatchCard — the BYOK refusal tone (owner, 2026-09-22)", () => {
 		assert.ok(!html.includes("dispatch-refused"));
 	});
 
-	it("a finished worker reads finished, independently of delivery", () => {
+	it("hides a successful dispatch before or after delivery", () => {
 		const html = renderToStaticMarkup(inJobs([job({ status: "done", error: undefined })]));
-		assert.ok(html.includes("finished"));
+		assert.equal(html, "");
 	});
 });
 
